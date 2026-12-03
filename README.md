@@ -68,6 +68,22 @@ git push -u origin main
 状态没翻转就不算成功——所以偶发「已领取但回读没翻」时，隔一两分钟再点一次即可。
 百度搭子先查 `loginBonusInfo` 再决定要不要发 `loginBonus`，已领过就不会重复写请求。
 
+## 成长中心（Buddy 旅行 / 盲盒）
+
+WorkBuddy 账号卡片上有「成长」按钮，进去是成长中心：
+
+- **旅行状态**：`GET /v2/activity/growth/buddy/travel/status`，`state=idle` 表示猫在家
+- **领取旅行礼物**：`POST /v2/activity/growth/buddy/travel/claim`（官方客户端里的 `claimTravelReward`）
+- **盲盒**：`GET buddy/quota` 看能量与可开次数，`POST buddy/open` 开盒，最多一次 5 个
+
+两个要点：
+
+1. **没有“发起旅行”的接口**。我把官方客户端 `app.asar` 翻了一遍，与旅行相关的只有
+   `travel/status` 和 `travel/claim` 两个端点，没有 start/begin 之类。派猫出门只能在
+   官方客户端里点，本 App 只能等猫回来领礼物。
+2. **旅行没结束（或无待领礼物）时不要开盒**，会把礼物覆盖掉——界面里已经按
+   `state == idle` 把开盒按钮禁用了。
+
 ## 用法
 
 1. 打开 App → 右上角 `+`

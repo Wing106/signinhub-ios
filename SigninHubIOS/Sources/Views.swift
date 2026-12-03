@@ -86,6 +86,7 @@ struct AccountListView: View {
 struct AccountRow: View {
     @ObservedObject var store: AppStore
     let account: Account
+    @State private var showingGrowth = false
 
     private var title: String {
         if !account.name.isEmpty { return account.name }
@@ -115,6 +116,14 @@ struct AccountRow: View {
                 if store.running.contains(account.id) {
                     ProgressView()
                 } else {
+                    if account.platform == .workbuddy {
+                        Button("成长") {
+                            showingGrowth = true
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundColor(.accentColor)
+                        .padding(.trailing, 8)
+                    }
                     Button("签到") {
                         Task { @MainActor in
                             await store.checkin(account)
@@ -150,6 +159,9 @@ struct AccountRow: View {
             }
         }
         .padding(.vertical, 4)
+        .sheet(isPresented: $showingGrowth) {
+            GrowthView(account: account)
+        }
     }
 }
 
@@ -316,6 +328,148 @@ struct HistoryView: View {
         let formatter = DateFormatter()
         formatter.dateFormat = "MM-dd HH:mm"
         return formatter.string(from: date)
+    }
+}
+
+// MARK: - 成长中心（Buddy 旅行 / 盲盒）
+
+struct GrowthView: View {
+    let account: Account
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var travelState = ""
+    @State private var balance = -1
+    @State private var cost = -1
+    @State private var affordable = 0
+    @State private var message = "点「刷新状态」查一下现在的情况"
+    @State private var busy = false
+
+    private var travelLabel: String {
+        switch travelState.lowercased() {
+        case "": return "未知"
+        case "idle": return "在家（可以开盒）"
+        default: return travelState
+        }
+    }
+
+    private var canOpen: Bool {
+        travelState.lowercased() == "idle" && affordable > 0 && !busy
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section(header: Text("Buddy 旅行")) {
+                    HStack {
+                        Text("状态")
+                        Spacer()
+                        Text(travelLabel).foregroundColor(.secondary)
+                    }
+
+                    Button("刷新状态") {
+                        Task { @MainActor in await refresh() }
+                    }
+                    .disabled(busy)
+
+                    Button("领取旅行礼物") {
+                        Task { @MainActor in await claim() }
+                    }
+                    .disabled(busy)
+
+                    Text("出发（派猫旅行）要在官方客户端里点：客户端 bundle 里只有「查状态」和「领礼物」两个接口，"
+                         + "没有启动接口，所以这里只能等猫自己回来。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+
+                Section(header: Text("盲盒")) {
+                    HStack {
+                        Text("能量")
+                        Spacer()
+                        Text(balance >= 0 ? "\(balance)" : "—").foregroundColor(.secondary)
+                    }
+                    HStack {
+                        Text("单次成本")
+                        Spacer()
+                        Text(cost >= 0 ? "\(cost)" : "—").foregroundColor(.secondary)
+                    }
+                    HStack {
+                        Text("可开次数")
+                        Spacer()
+                        Text("\(max(affordable, 0))").foregroundColor(.secondary)
+                    }
+
+                    Button(busy ? "处理中…" : "开盒（最多 5 次）") {
+                        Task { @MainActor in await openBox() }
+                    }
+                    .disabled(!canOpen)
+
+                    if travelState.lowercased() != "idle" && !travelState.isEmpty {
+                        Text("旅行没结束（或无待领礼物）时不要开盒，会覆盖礼物。")
+                            .font(.footnote)
+                            .foregroundColor(.orange)
+                    }
+                }
+
+                Section {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+            }
+            .navigationTitle("成长中心")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .onAppear {
+                Task { @MainActor in await refresh() }
+            }
+        }
+    }
+
+    private func refresh() async {
+        busy = true
+        let st = await WorkBuddyGrowthAPI.travelStatus(account)
+        let q = await WorkBuddyGrowthAPI.quota(account)
+        travelState = st.state
+        balance = q.balance
+        cost = q.cost
+        affordable = q.affordable
+
+        if st.state.isEmpty {
+            message = "没读到旅行状态（\(JSONHelp.str(st.detail["err"], "接口没返回 state"))）"
+        } else if st.state.lowercased() == "idle" {
+            message = q.affordable > 0
+                ? "猫在家，能量 \(q.balance)，可以开 \(q.affordable) 次盒"
+                : "猫在家；能量 \(max(q.balance, 0))，不够开盒（每次 \(max(q.cost, 0))）"
+        } else {
+            message = "猫在外面（state=\(st.state)），回来后有礼物可以领"
+        }
+        busy = false
+    }
+
+    private func claim() async {
+        busy = true
+        let r = await WorkBuddyGrowthAPI.claimTravel(account)
+        message = r.msg
+        if r.ok {
+            let st = await WorkBuddyGrowthAPI.travelStatus(account)
+            travelState = st.state
+        }
+        busy = false
+    }
+
+    private func openBox() async {
+        busy = true
+        let n = min(max(affordable, 1), 5)
+        let r = await WorkBuddyGrowthAPI.openBox(account, count: n)
+        message = r.msg
+        let q = await WorkBuddyGrowthAPI.quota(account)
+        balance = q.balance
+        affordable = q.affordable
+        busy = false
     }
 }
 
