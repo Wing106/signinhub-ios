@@ -1,0 +1,52 @@
+workflows:
+  ios-unsigned:
+    name: iOS unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    integrations:
+      app_store_connect: none
+    environment:
+      xcode: latest
+      vars:
+        XCODE_PROJECT: "SigninHubIOS.xcodeproj"
+        XCODE_SCHEME: "SigninHubIOS"
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    scripts:
+      - name: 安装 XcodeGen
+        script: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+      - name: 生成 Xcode 工程
+        script: xcodegen generate
+      - name: 编译（不签名）
+        script: |
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+      - name: 打包 ipa
+        script: |
+          set -e
+          APP="build/Build/Products/Release-iphoneos/SigninHubIOS.app"
+          test -d "$APP"
+          rm -rf out && mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          codesign --force --deep --sign - out/Payload/SigninHubIOS.app || echo "ad-hoc 签名跳过"
+          cd out && zip -qry SigninHub-iOS.ipa Payload
+          ls -lh SigninHub-iOS.ipa
+    artifacts:
+      - out/SigninHub-iOS.ipa
