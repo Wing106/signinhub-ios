@@ -62,6 +62,11 @@ final class AppStore: ObservableObject, @unchecked Sendable {
         saveAccounts()
     }
 
+    /// 供网页侧（LocalAPI）回写余额用
+    func setBalance(_ id: String, _ value: Double) {
+        balances[id] = value
+    }
+
     func update(_ account: Account) {
         guard let idx = accounts.firstIndex(where: { $0.id == account.id }) else { return }
         accounts[idx] = account

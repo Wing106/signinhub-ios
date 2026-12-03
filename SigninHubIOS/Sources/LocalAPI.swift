@@ -75,10 +75,14 @@ enum LocalAPI {
             return json(wbAccountsPayload())
 
         case ("GET", "/api/wb_assets"):
-            return json(assetsPayload(needRefresh: query.contains("refresh=1")))
+            return json(await assetsPayload(needRefresh: query.contains("refresh=1")))
 
         case ("GET", "/api/growth"), ("GET", "/api/growth/daily"):
-            return json(["ok": false, "error": "成长中心请在账号卡片的「成长」入口查看（iOS 版尚未接入网页版）"])
+            return json(await growthPayload())
+
+        case ("POST", "/api/growth/claim"), ("POST", "/api/growth/daily/run"),
+             ("POST", "/api/growth/room"):
+            return json(await growthActionPayload(path: p))
 
         default:
             return json(["ok": false, "error": "该功能在 iOS 版尚未移植：\(p)"])
@@ -318,28 +322,100 @@ enum LocalAPI {
     }
 
     static func wbAccountsPayload() -> [String: Any] {
-        let rows = AppStore.shared.accounts.filter { $0.platform == .workbuddy }.map { a -> [String: Any] in
-            ["id": a.id, "uid": a.uid, "name": displayName(a), "variant": a.global ? "ai" : "cn",
-             "domain": a.domain, "enterpriseId": a.enterpriseId]
+        var rows: [[String: Any]] = []
+        var first = true
+        for a in AppStore.shared.accounts where a.platform == .workbuddy {
+            rows.append([
+                "id": a.id,
+                "name": displayName(a),
+                "uid": a.uid,
+                "variant": a.global ? "ai" : "cn",
+                "current": first,
+            ])
+            first = false
         }
-        return ["ok": true, "accounts": rows]
+        return ["ok": true, "list": rows]
     }
 
-    static func assetsPayload(needRefresh: Bool) -> [String: Any] {
-        var rows: [[String: Any]] = []
-        for a in AppStore.shared.accounts where a.platform == .workbuddy {
-            if needRefresh {
-                let v = awaitBalance(a)
-                if v >= 0 { rows.append(["id": a.id, "name": displayName(a), "remaining": v]) }
-            } else if let v = AppStore.shared.balances[a.id] {
-                rows.append(["id": a.id, "name": displayName(a), "remaining": v])
+    static func assetsPayload(needRefresh: Bool) async -> [String: Any] {
+        let accounts = AppStore.shared.accounts.filter { $0.platform == .workbuddy }
+        guard let main = accounts.first else {
+            return ["ok": false, "error": "还没有 WorkBuddy 账号"]
+        }
+        var remaining = AppStore.shared.balances[main.id] ?? -1
+        if needRefresh || remaining < 0 {
+            let value = await WorkBuddyAPI.balance(main)
+            if value >= 0 {
+                remaining = value
+                await MainActor.run { AppStore.shared.setBalance(main.id, value) }
             }
         }
-        return ["ok": true, "accounts": rows]
+        guard remaining >= 0 else {
+            return ["ok": false, "error": "查询余额失败，稍后重试"]
+        }
+        return [
+            "ok": true,
+            "remaining": remaining,
+            "used_total": NSNull() as Any,
+            "official_total": remaining,
+            "plan_name": "",
+            "groups": [],
+            "expiring": NSNull() as Any,
+        ]
     }
 
-    /// 同步上下文里没法 await，这里退回缓存值（刷新由签到/首屏触发的异步任务负责）
-    private static func awaitBalance(_ a: Account) -> Double {
-        AppStore.shared.balances[a.id] ?? -1
+    // MARK: - 成长中心
+
+    static func growthAccount() -> Account? {
+        AppStore.shared.accounts.first { $0.platform == .workbuddy && PlatformAPI.hasCredential($0) }
+    }
+
+    static func growthPayload() async -> [String: Any] {
+        guard let account = growthAccount() else {
+            return ["ok": false, "error": "还没登录 WorkBuddy：点卡片上的「登录」"]
+        }
+        let list = await WorkBuddyGrowthAPI.tasks(account)
+        if list.isEmpty {
+            return ["ok": false, "error": "没读到任务列表（成长中心可能未开启，或 token 过期）"]
+        }
+        var rows: [[String: Any]] = []
+        var completed = 0
+        for t in list {
+            var status = "not_accepted"
+            if t.acceptStatus == "claimed" {
+                status = "claimed"
+            } else if t.done || t.acceptStatus == "completed" {
+                status = "completed"
+            } else if t.acceptStatus == "in_progress" {
+                status = "in_progress"
+            } else if t.acceptStatus == "accepted" {
+                status = "accepted"
+            }
+            if status == "completed" { completed += 1 }
+            rows.append([
+                "code": t.code,
+                "title": t.title,
+                "status": status,
+                "current": t.current,
+                "target": t.target,
+                "reward": t.rewardCredit,
+                "can_claim": status == "completed",
+                "not_auto": false,
+                "hint": "",
+            ])
+        }
+        return ["ok": true, "total": list.count, "completed": completed,
+                "claimable": completed, "tasks": rows]
+    }
+
+    static func growthActionPayload(path: String) async -> [String: Any] {
+        guard let account = growthAccount() else {
+            return ["ok": false, "error": "还没登录 WorkBuddy"]
+        }
+        if path == "/api/growth/claim" || path == "/api/growth/room" || path == "/api/growth/daily/run" {
+            let r = await WorkBuddyGrowthAPI.claimAllTasks(account)
+            return ["ok": r.claimed > 0, "message": r.detail, "claimed": r.claimed]
+        }
+        return ["ok": false, "error": "未知操作"]
     }
 }
