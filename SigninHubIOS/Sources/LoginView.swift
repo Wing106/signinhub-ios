@@ -1,0 +1,223 @@
+import SwiftUI
+import WebKit
+
+/// 站内网页登录：WorkBuddy 走插件 OAuth 轮询，华为码道 / 百度搭子登录完直接读 Cookie。
+final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate {
+
+    let webView: WKWebView
+    @Published var status = ""
+    @Published var result: Account?
+
+    private let platform: Platform
+    private let global: Bool
+    private let name: String
+    private var finished = false
+
+    init(platform: Platform, global: Bool, name: String) {
+        self.platform = platform
+        self.global = global
+        self.name = name
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        self.webView = WKWebView(frame: .zero, configuration: config)
+        super.init()
+        webView.navigationDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        start()
+    }
+
+    func start() {
+        switch platform {
+        case .workbuddy:
+            startWorkBuddy()
+        case .huawei:
+            status = "用手机号登录华为码道，看到「对话」界面后点右上角「完成」"
+            load("https://devcloud.cn-north-4.huaweicloud.com/chat/home")
+        case .dumate:
+            status = "登录百度智能云，进到控制台首页后点右上角「完成」"
+            load("https://console.bce.baidu.com")
+        }
+    }
+
+    private func load(_ urlString: String) {
+        guard let url = URL(string: urlString) else { return }
+        webView.load(URLRequest(url: url))
+    }
+
+    // MARK: - WorkBuddy 插件 OAuth
+
+    private func startWorkBuddy() {
+        status = "正在向 WorkBuddy 申请登录…"
+        Task {
+            guard let start = await WorkBuddyOAuth.start(global: global) else {
+                await MainActor.run {
+                    self.status = "申请登录失败（网络或接口变动），可返回手动粘贴 token"
+                }
+                return
+            }
+            await MainActor.run {
+                self.status = "在下方用手机号 / 微信登录，成功后自动保存"
+                self.load(start.authUrl)
+            }
+            self.pollLoop(state: start.state)
+        }
+    }
+
+    private func pollLoop(state: String) {
+        Task {
+            let deadline = Date().addingTimeInterval(600)
+            while Date() < deadline {
+                if finished { return }
+                if let token = await WorkBuddyOAuth.poll(global: global, state: state) {
+                    let prof = await WorkBuddyOAuth.profile(global: global, state: state, token: token)
+                    await MainActor.run {
+                        let displayName = self.name.isEmpty ? prof.uid : self.name
+                        self.finish(Account(
+                            platform: .workbuddy,
+                            name: displayName,
+                            uid: prof.uid,
+                            enterpriseId: prof.enterpriseId,
+                            domain: token.domain,
+                            global: self.global,
+                            accessToken: token.accessToken
+                        ))
+                    }
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+            await MainActor.run {
+                if !self.finished { self.status = "登录超时（10 分钟），可返回手动粘贴 token" }
+            }
+        }
+    }
+
+    // MARK: - Cookie 登录（华为 / 百度）
+
+    func finishCookieLogin() {
+        status = "正在读取登录态…"
+        Task {
+            let cookie = await captureCookies()
+            var ok = true
+            var hint = ""
+            switch platform {
+            case .huawei:
+                ok = HuaweiAPI.hasSession(cookie)
+                    && (!HuaweiAPI.cftk(cookie).isEmpty || cookie.contains("agencyID="))
+                hint = "没抓到完整会话 Cookie：确认已经登录进码道「对话」界面（不是停在登录页）"
+            case .dumate:
+                ok = DumateAPI.hasSession(cookie)
+                hint = "没抓到 BDUSS / bce-user-info：确认已经进入控制台首页（不是停在登录页）"
+            case .workbuddy:
+                ok = true
+            }
+            await MainActor.run {
+                if !ok {
+                    self.status = hint
+                    return
+                }
+                self.finish(Account(platform: self.platform, name: self.name, cookie: cookie))
+            }
+        }
+    }
+
+    func captureCookies() async -> String {
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        let cookies: [HTTPCookie] = await withCheckedContinuation { continuation in
+            store.getAllCookies { continuation.resume(returning: $0) }
+        }
+        let suffixes: [String] = platform == .huawei ? ["huaweicloud.com"] : ["baidu.com"]
+        var seen = Set<String>()
+        var parts: [String] = []
+        for cookie in cookies {
+            var domain = cookie.domain
+            if domain.hasPrefix(".") { domain = String(domain.dropFirst()) }
+            guard suffixes.contains(where: { domain.hasSuffix($0) }) else { continue }
+            if seen.contains(cookie.name) { continue }
+            seen.insert(cookie.name)
+            parts.append("\(cookie.name)=\(cookie.value)")
+        }
+        return parts.joined(separator: "; ")
+    }
+
+    // MARK: - 收尾
+
+    private func finish(_ account: Account) {
+        if finished { return }
+        finished = true
+        status = "已获取凭据，正在保存…"
+        result = account
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if platform == .workbuddy && !finished {
+            status = "登录完成后会自动保存；如果已登录过，请稍等几秒"
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if !finished { status = "页面加载失败：\(error.localizedDescription)" }
+    }
+}
+
+struct WebViewWrapper: UIViewRepresentable {
+    let webView: WKWebView
+
+    func makeUIView(context: Context) -> WKWebView { webView }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+struct LoginView: View {
+    let platform: Platform
+    let global: Bool
+    let name: String
+    let onAccount: (Account) -> Void
+
+    @StateObject private var model: LoginModel
+    @Environment(\.dismiss) private var dismiss
+
+    init(platform: Platform, global: Bool, name: String, onAccount: @escaping (Account) -> Void) {
+        self.platform = platform
+        self.global = global
+        self.name = name
+        self.onAccount = onAccount
+        _model = StateObject(wrappedValue: LoginModel(platform: platform, global: global, name: name))
+    }
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "lock.shield")
+                        .foregroundColor(.secondary)
+                    Text(model.status)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .background(Color.secondary.opacity(0.08))
+
+                WebViewWrapper(webView: model.webView)
+            }
+            .navigationTitle(platform.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                if platform != .workbuddy {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { model.finishCookieLogin() }
+                    }
+                }
+            }
+            .onChange(of: model.result) { account in
+                guard let account = account else { return }
+                dismiss()
+                onAccount(account)
+            }
+        }
+    }
+}

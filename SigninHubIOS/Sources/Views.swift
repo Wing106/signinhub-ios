@@ -179,6 +179,7 @@ struct AddAccountView: View {
     @State private var domain = ""
     @State private var global = false
     @State private var cookie = ""
+    @State private var showingLogin = false
 
     private var trimmedToken: String {
         token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -203,6 +204,30 @@ struct AddAccountView: View {
                     }
                     .pickerStyle(.menu)
                     TextField("备注名（可空）", text: $name)
+                }
+
+                if platform == .workbuddy {
+                    Section {
+                        Button {
+                            showingLogin = true
+                        } label: {
+                            HStack {
+                                Image(systemName: "safari")
+                                Text("网页登录 WorkBuddy（自动保存）")
+                            }
+                        }
+                    }
+                } else {
+                    Section {
+                        Button {
+                            showingLogin = true
+                        } label: {
+                            HStack {
+                                Image(systemName: "safari")
+                                Text("网页登录\(platform.title)（自动读取 Cookie）")
+                            }
+                        }
+                    }
                 }
 
                 if platform == .workbuddy {
@@ -267,6 +292,16 @@ struct AddAccountView: View {
                         dismiss()
                     }
                     .disabled(!canSave)
+                }
+            }
+            .sheet(isPresented: $showingLogin) {
+                LoginView(
+                    platform: platform,
+                    global: global,
+                    name: name.trimmingCharacters(in: .whitespacesAndNewlines)
+                ) { account in
+                    store.add(account)
+                    dismiss()
                 }
             }
         }
