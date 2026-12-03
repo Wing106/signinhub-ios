@@ -221,11 +221,45 @@ enum WorkBuddyGrowthAPI {
         return (true, prize.isEmpty ? "抽奖成功" : "抽中 \(prize)")
     }
 
-    /// 连登天数
-    static func streakDays(_ a: Account) async -> Int {
+    struct StreakInfo {
+        var days: Int = 0
+        var makeupCards: Int = 0
+        /// tier_7d_status / tier_14d_status / tier_28d_status
+        var tierStatus: [String: String] = [:]
+    }
+
+    /// 连登天数 + 各档兑换状态
+    static func streakInfo(_ a: Account) async -> StreakInfo? {
         let (code, obj) = await call(a, path: growth + "/streak")
-        guard code == 200 else { return -1 }
+        guard code == 200 else { return nil }
         let d = JSONHelp.dict(obj["data"]) ?? [:]
-        return JSONHelp.int(JSONHelp.dict(d["streak"])?["days"], 0)
+        var info = StreakInfo()
+        info.days = JSONHelp.int(JSONHelp.dict(d["streak"])?["days"], 0)
+        let makeup = d["makeup_cards"]
+        if let m = makeup as? [String: Any] {
+            info.makeupCards = JSONHelp.int(m["balance"], 0)
+        } else {
+            info.makeupCards = JSONHelp.int(makeup, 0)
+        }
+        let redeem = JSONHelp.dict(d["redemption_status"]) ?? [:]
+        for tier in ["7d", "14d", "28d"] {
+            info.tierStatus[tier] = JSONHelp.str(redeem["tier_\(tier)_status"])
+        }
+        return info
+    }
+
+    static func streakDays(_ a: Account) async -> Int {
+        (await streakInfo(a))?.days ?? -1
+    }
+
+    /// 连登兑换。tier = 7d / 14d / 28d
+    static func redeem(_ a: Account, tier: String) async -> (ok: Bool, msg: String) {
+        let body = "{\"tier\":\"\(tier)\",\"client_token\":\"redeem-\(tier)-\(UUID().uuidString)\"}"
+        let (code, obj) = await call(a, path: growth + "/redeem", method: "POST", body: body)
+        guard code == 200 else { return (false, "兑换失败（HTTP \(code)）") }
+        if let c = obj["code"] as? NSNumber, c.intValue != 0 {
+            return (false, JSONHelp.str(obj["msg"], "兑换失败（code=\(c.intValue)）"))
+        }
+        return (true, "兑换成功")
     }
 }

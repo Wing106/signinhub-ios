@@ -370,16 +370,32 @@ enum LocalAPI {
         AppStore.shared.accounts.first { $0.platform == .workbuddy && PlatformAPI.hasCredential($0) }
     }
 
+    struct Tier {
+        var key: String
+        var need: Int
+        var credit: Int
+    }
+
+    static let tiers: [Tier] = [
+        Tier(key: "7d", need: 7, credit: 0),
+        Tier(key: "14d", need: 14, credit: 50),
+        Tier(key: "28d", need: 28, credit: 150),
+    ]
+
     static func growthPayload() async -> [String: Any] {
         guard let account = growthAccount() else {
             return ["ok": false, "error": "还没登录 WorkBuddy：点卡片上的「登录」"]
         }
         let list = await WorkBuddyGrowthAPI.tasks(account)
-        if list.isEmpty {
-            return ["ok": false, "error": "没读到任务列表（成长中心可能未开启，或 token 过期）"]
-        }
+        let streak = await WorkBuddyGrowthAPI.streakInfo(account)
+        let chances = await WorkBuddyGrowthAPI.lotteryChances(account)
+        let quota = await WorkBuddyGrowthAPI.quota(account)
+        let travel = await WorkBuddyGrowthAPI.travelStatus(account)
+
         var rows: [[String: Any]] = []
         var completed = 0
+
+        // 1) 每日任务
         for t in list {
             var status = "not_accepted"
             if t.acceptStatus == "claimed" {
@@ -404,18 +420,146 @@ enum LocalAPI {
                 "hint": "",
             ])
         }
-        return ["ok": true, "total": list.count, "completed": completed,
-                "claimable": completed, "tasks": rows]
+
+        // 2) 连登兑换（7/14/28 天三档）
+        let days = streak?.days ?? 0
+        for tier in tiers {
+            let st = streak?.tierStatus[tier.key] ?? ""
+            var status = "not_accepted"
+            if st == "claimed" {
+                status = "claimed"
+            } else if days >= tier.need {
+                status = "completed"
+            } else if days > 0 {
+                status = "in_progress"
+            }
+            if status == "completed" { completed += 1 }
+            rows.append([
+                "code": "redeem_\(tier.key)",
+                "title": "连登 \(tier.need) 天兑换" + (tier.credit > 0 ? "（+\(tier.credit) 积分）" : "（盲盒次数）"),
+                "status": status,
+                "current": days,
+                "target": tier.need,
+                "reward": tier.credit,
+                "can_claim": status == "completed",
+                "not_auto": false,
+                "hint": st == "claimed" ? "本月已兑换" : "",
+            ])
+        }
+
+        // 3) 抽奖
+        if chances > 0 { completed += 1 }
+        rows.append([
+            "code": "lottery",
+            "title": "每日任务轮盘（抽奖）",
+            "status": chances > 0 ? "completed" : "claimed",
+            "current": 0,
+            "target": 0,
+            "reward": 0,
+            "can_claim": chances > 0,
+            "not_auto": false,
+            "hint": chances > 0 ? "剩 \(chances) 次" : "暂无次数",
+        ])
+
+        // 4) 盲盒
+        if quota.affordable > 0 { completed += 1 }
+        rows.append([
+            "code": "buddy",
+            "title": "Buddy 盲盒" + (quota.balance >= 0 ? "（能量 \(quota.balance)）" : ""),
+            "status": quota.affordable > 0 ? "completed" : "claimed",
+            "current": 0,
+            "target": 0,
+            "reward": 0,
+            "can_claim": quota.affordable > 0,
+            "not_auto": false,
+            "hint": quota.affordable > 0 ? "可开 \(quota.affordable) 次" : "能量不足",
+        ])
+
+        // 5) 旅行
+        let travelIdle = travel.state.lowercased() == "idle"
+        let travelReady = !travel.state.isEmpty && !travelIdle
+        if travelReady { completed += 1 }
+        rows.append([
+            "code": "travel",
+            "title": "Buddy 旅行" + (travel.state.isEmpty ? "" : "（\(travel.state)）"),
+            "status": travelReady ? "completed" : "in_progress",
+            "current": 0,
+            "target": 0,
+            "reward": 0,
+            "can_claim": travelReady,
+            "not_auto": false,
+            "hint": travelIdle ? "猫在家，出发要去官方客户端" : "回来啦，可以领礼物",
+        ])
+
+        return [
+            "ok": true,
+            "total": rows.count,
+            "completed": completed,
+            "claimable": completed,
+            "tasks": rows,
+            "streak_days": days,
+            "energy": quota.balance,
+        ]
     }
 
     static func growthActionPayload(path: String) async -> [String: Any] {
         guard let account = growthAccount() else {
             return ["ok": false, "error": "还没登录 WorkBuddy"]
         }
-        if path == "/api/growth/claim" || path == "/api/growth/room" || path == "/api/growth/daily/run" {
-            let r = await WorkBuddyGrowthAPI.claimAllTasks(account)
-            return ["ok": r.claimed > 0, "message": r.detail, "claimed": r.claimed]
+        var parts: [String] = []
+
+        func doRedeem() async {
+            guard let info = await WorkBuddyGrowthAPI.streakInfo(account) else { return }
+            for tier in tiers where info.days >= tier.need && info.tierStatus[tier.key] != "claimed" {
+                let r = await WorkBuddyGrowthAPI.redeem(account, tier: tier.key)
+                parts.append(r.ok ? "连登 \(tier.need) 天兑换成功" : r.msg)
+            }
         }
-        return ["ok": false, "error": "未知操作"]
+
+        switch path {
+        case "/api/growth/claim":
+            // 领取奖励：任务 + 连登兑换 + 旅行礼物
+            let t = await WorkBuddyGrowthAPI.claimAllTasks(account)
+            if t.claimed > 0 { parts.append(t.detail) }
+            await doRedeem()
+            let travel = await WorkBuddyGrowthAPI.travelStatus(account)
+            if !travel.state.isEmpty, travel.state.lowercased() != "idle" {
+                let r = await WorkBuddyGrowthAPI.claimTravel(account)
+                parts.append(r.msg)
+            }
+
+        case "/api/growth/daily/run", "/api/growth/room":
+            // 一键做完：兑换 → 抽奖 → 开盒 → 旅行 → 任务
+            await doRedeem()
+
+            var drew = 0
+            var chances = await WorkBuddyGrowthAPI.lotteryChances(account)
+            while chances > 0 && drew < 10 {
+                let r = await WorkBuddyGrowthAPI.lotteryDraw(account)
+                parts.append(r.msg)
+                if !r.ok { break }
+                drew += 1
+                chances = await WorkBuddyGrowthAPI.lotteryChances(account)
+            }
+
+            let quota = await WorkBuddyGrowthAPI.quota(account)
+            let travel = await WorkBuddyGrowthAPI.travelStatus(account)
+            if travel.state.lowercased() == "idle", quota.affordable > 0 {
+                let r = await WorkBuddyGrowthAPI.openBox(account, count: min(quota.affordable, 5))
+                parts.append(r.msg)
+            } else if !travel.state.isEmpty, travel.state.lowercased() != "idle" {
+                let r = await WorkBuddyGrowthAPI.claimTravel(account)
+                parts.append(r.msg)
+            }
+
+            let t = await WorkBuddyGrowthAPI.claimAllTasks(account)
+            if t.claimed > 0 { parts.append(t.detail) }
+
+        default:
+            return ["ok": false, "error": "未知操作"]
+        }
+
+        return ["ok": !parts.isEmpty,
+                "message": parts.isEmpty ? "今天没有可执行的项目" : parts.joined(separator: "；")]
     }
 }
