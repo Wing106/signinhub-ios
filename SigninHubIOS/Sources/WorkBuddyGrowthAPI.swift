@@ -92,4 +92,140 @@ enum WorkBuddyGrowthAPI {
         }
         return (true, "开盒 \(n) 次成功")
     }
+
+    // MARK: - 每日任务
+
+    struct GrowthTask: Identifiable {
+        var code: String
+        var title: String
+        var current: Int
+        var target: Int
+        var acceptStatus: String
+        var rewardCredit: Int
+        var rewardEnergy: Int
+
+        var id: String { code }
+        var claimed: Bool { acceptStatus == "claimed" }
+        var done: Bool { target > 0 && current >= target }
+        var claimable: Bool { !claimed && (done || acceptStatus == "completed") }
+
+        var statusText: String {
+            if claimed { return "已领取" }
+            if claimable { return "待领取" }
+            if acceptStatus == "in_progress" || (target > 0 && current > 0) {
+                return "进行中 \(current)/\(target)"
+            }
+            if acceptStatus == "accepted" { return "待完成" }
+            return target > 0 ? "未开始 0/\(target)" : "未开始"
+        }
+    }
+
+    static func tasks(_ a: Account) async -> [GrowthTask] {
+        let (code, obj) = await call(a, path: growth + "/tasks")
+        guard code == 200 else { return [] }
+        let list = JSONHelp.arr(JSONHelp.dict(obj["data"])?["tasks"])
+        return list.compactMap { t in
+            let taskCode = JSONHelp.str(t["task_code"])
+            if taskCode.isEmpty { return nil }
+            let progress = JSONHelp.dict(t["progress"]) ?? [:]
+            return GrowthTask(
+                code: taskCode,
+                title: JSONHelp.str(t["title"], taskCode),
+                current: JSONHelp.int(progress["current"], 0),
+                target: JSONHelp.int(progress["target"], 0),
+                acceptStatus: JSONHelp.str(t["accept_status"]),
+                rewardCredit: JSONHelp.int(t["reward_credit"], 0),
+                rewardEnergy: JSONHelp.int(t["reward_energy"], 0)
+            )
+        }
+    }
+
+    /// 领取单个任务。注意这个接口在 **www.workbuddy.cn**（不是 copilot 域），
+    /// 并且要带 web 的那组头（x-client-platform / Origin / Referer），少一个就 403。
+    static func claimTask(_ a: Account, taskCode: String) async -> (ok: Bool, msg: String) {
+        let url = "https://www.workbuddy.cn/activity/growth/tasks/\(taskCode)/claim"
+        guard let u = URL(string: url) else { return (false, "URL 无效") }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.httpBody = "{}".data(using: .utf8)
+        let webUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+        let headers: [String: String] = [
+            "Authorization": "Bearer " + a.accessToken,
+            "Content-Type": "application/json",
+            "x-client-platform": "web",
+            "Origin": "https://www.workbuddy.cn",
+            "Referer": "https://www.workbuddy.cn/profile/growth-center",
+            "User-Agent": webUA,
+        ]
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if !a.uid.isEmpty { req.setValue(a.uid, forHTTPHeaderField: "X-User-Id") }
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? -1
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            if status != 200 {
+                return (false, "领取失败（HTTP \(status)）")
+            }
+            let d = JSONHelp.dict(obj["data"]) ?? [:]
+            let credit = JSONHelp.int(d["credit"], 0)
+            let energy = JSONHelp.int(d["energy"], 0)
+            if JSONHelp.bool(d["already_claimed"], false) { return (true, "已领过") }
+            var parts: [String] = []
+            if credit > 0 { parts.append("+\(credit) 积分") }
+            if energy > 0 { parts.append("+\(energy) 能量") }
+            return (true, parts.isEmpty ? "已领取" : "领取 " + parts.joined(separator: " "))
+        } catch {
+            return (false, "网络错误：\(error.localizedDescription)")
+        }
+    }
+
+    /// 一键领取所有可领任务
+    static func claimAllTasks(_ a: Account) async -> (claimed: Int, detail: String) {
+        let list = await tasks(a)
+        let pending = list.filter { $0.claimable }
+        if pending.isEmpty { return (0, "没有可领取的任务") }
+        var okCount = 0
+        var creditSum = 0
+        var lastMsg = ""
+        for task in pending {
+            let r = await claimTask(a, taskCode: task.code)
+            if r.ok { okCount += 1; creditSum += task.rewardCredit }
+            lastMsg = r.msg
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        let detail = okCount > 0
+            ? "领取 \(okCount)/\(pending.count) 个任务" + (creditSum > 0 ? "，共 +\(creditSum) 积分" : "")
+            : "领取失败：\(lastMsg)"
+        return (okCount, detail)
+    }
+
+    // MARK: - 抽奖 / 连登
+
+    /// 剩余抽奖次数（靠连登兑换获得）
+    static func lotteryChances(_ a: Account) async -> Int {
+        let (code, obj) = await call(a, path: growth + "/lottery/summary")
+        guard code == 200 else { return -1 }
+        let d = JSONHelp.dict(obj["data"]) ?? [:]
+        return JSONHelp.int(d["chances"], 0)
+    }
+
+    static func lotteryDraw(_ a: Account) async -> (ok: Bool, msg: String) {
+        let token = "draw-" + UUID().uuidString
+        let (code, obj) = await call(a, path: growth + "/lottery/draw", method: "POST",
+                                     body: "{\"client_token\":\"\(token)\"}")
+        guard code == 200 else { return (false, "抽奖失败（HTTP \(code)）") }
+        let prize = JSONHelp.str(JSONHelp.dict(obj["data"])?["prize_name"])
+        return (true, prize.isEmpty ? "抽奖成功" : "抽中 \(prize)")
+    }
+
+    /// 连登天数
+    static func streakDays(_ a: Account) async -> Int {
+        let (code, obj) = await call(a, path: growth + "/streak")
+        guard code == 200 else { return -1 }
+        let d = JSONHelp.dict(obj["data"]) ?? [:]
+        return JSONHelp.int(JSONHelp.dict(d["streak"])?["days"], 0)
+    }
 }

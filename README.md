@@ -75,6 +75,9 @@ WorkBuddy 账号卡片上有「成长」按钮，进去是成长中心：
 - **旅行状态**：`GET /v2/activity/growth/buddy/travel/status`，`state=idle` 表示猫在家
 - **领取旅行礼物**：`POST /v2/activity/growth/buddy/travel/claim`（官方客户端里的 `claimTravelReward`）
 - **盲盒**：`GET buddy/quota` 看能量与可开次数，`POST buddy/open` 开盒，最多一次 5 个
+- **每日任务**：`GET /v2/activity/growth/tasks` 列表 + `POST www.workbuddy.cn/activity/growth/tasks/{code}/claim` 领取（这个接口在 web 域，要带 `x-client-platform: web` 与 Referer，少一个 403）
+- **抽奖**：`GET lottery/summary` 看次数，`POST lottery/draw` 抽一次
+- **连登**：`GET streak` 读天数
 
 两个要点：
 

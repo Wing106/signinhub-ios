@@ -376,8 +376,12 @@ struct GrowthView: View {
     @State private var balance = -1
     @State private var cost = -1
     @State private var affordable = 0
-    @State private var message = "点「刷新状态」查一下现在的情况"
+    @State private var chances = -1
+    @State private var streakDays = -1
+    @State private var tasks: [WorkBuddyGrowthAPI.GrowthTask] = []
+    @State private var message = "点「刷新」查一下现在的情况"
     @State private var busy = false
+    @State private var loadingTasks = false
 
     private var travelLabel: String {
         switch travelState.lowercased() {
@@ -391,9 +395,80 @@ struct GrowthView: View {
         travelState.lowercased() == "idle" && affordable > 0 && !busy
     }
 
+    private var claimableCount: Int {
+        tasks.filter { $0.claimable }.count
+    }
+
     var body: some View {
         NavigationView {
             Form {
+                Section(header: Text("概览")) {
+                    HStack {
+                        Text("连登")
+                        Spacer()
+                        Text(streakDays >= 0 ? "\(streakDays) 天" : "—").foregroundColor(.secondary)
+                    }
+                    HStack {
+                        Text("抽奖次数")
+                        Spacer()
+                        Text(chances >= 0 ? "\(chances)" : "—").foregroundColor(.secondary)
+                    }
+                    HStack {
+                        Text("能量")
+                        Spacer()
+                        Text(balance >= 0 ? "\(balance)" : "—").foregroundColor(.secondary)
+                    }
+                }
+
+                Section(header: Text("每日任务")) {
+                    if loadingTasks {
+                        HStack {
+                            ProgressView()
+                            Text("读取任务中…").font(.footnote).foregroundColor(.secondary)
+                        }
+                    } else if tasks.isEmpty {
+                        Text("没读到任务列表（可能未开启成长中心）")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(tasks) { task in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(task.title).font(.subheadline)
+                                    Spacer()
+                                    Text(task.statusText)
+                                        .font(.caption)
+                                        .foregroundColor(task.claimed ? .secondary : (task.claimable ? .green : .secondary))
+                                }
+                                if task.rewardCredit > 0 || task.rewardEnergy > 0 {
+                                    Text("奖励 " + [
+                                        task.rewardCredit > 0 ? "\(task.rewardCredit) 积分" : "",
+                                        task.rewardEnergy > 0 ? "\(task.rewardEnergy) 能量" : "",
+                                    ].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+
+                    Button(busy ? "处理中…" : "一键领取（\(claimableCount) 个可领）") {
+                        Task { @MainActor in await claimAll() }
+                    }
+                    .disabled(busy || claimableCount == 0)
+                }
+
+                Section(header: Text("抽奖")) {
+                    Button(chances > 0 ? "抽一次（剩余 \(chances) 次）" : "抽一次（暂无次数）") {
+                        Task { @MainActor in await draw() }
+                    }
+                    .disabled(busy || chances <= 0)
+                    Text("次数靠连登兑换获得；抽中结果会显示在下方。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+
                 Section(header: Text("Buddy 旅行")) {
                     HStack {
                         Text("状态")
@@ -401,28 +476,17 @@ struct GrowthView: View {
                         Text(travelLabel).foregroundColor(.secondary)
                     }
 
-                    Button("刷新状态") {
-                        Task { @MainActor in await refresh() }
-                    }
-                    .disabled(busy)
-
                     Button("领取旅行礼物") {
-                        Task { @MainActor in await claim() }
+                        Task { @MainActor in await claimTravel() }
                     }
                     .disabled(busy)
 
-                    Text("出发（派猫旅行）要在官方客户端里点：客户端 bundle 里只有「查状态」和「领礼物」两个接口，"
-                         + "没有启动接口，所以这里只能等猫自己回来。")
+                    Text("出发（派猫旅行）要在官方客户端里点：客户端里只有「查状态」和「领礼物」两个接口。")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
 
                 Section(header: Text("盲盒")) {
-                    HStack {
-                        Text("能量")
-                        Spacer()
-                        Text(balance >= 0 ? "\(balance)" : "—").foregroundColor(.secondary)
-                    }
                     HStack {
                         Text("单次成本")
                         Spacer()
@@ -447,6 +511,10 @@ struct GrowthView: View {
                 }
 
                 Section {
+                    Button("刷新全部状态") {
+                        Task { @MainActor in await refresh() }
+                    }
+                    .disabled(busy)
                     Text(message)
                         .font(.footnote)
                         .foregroundColor(.secondary)
@@ -466,12 +534,21 @@ struct GrowthView: View {
 
     private func refresh() async {
         busy = true
+        loadingTasks = true
         let st = await WorkBuddyGrowthAPI.travelStatus(account)
         let q = await WorkBuddyGrowthAPI.quota(account)
+        let list = await WorkBuddyGrowthAPI.tasks(account)
+        let ch = await WorkBuddyGrowthAPI.lotteryChances(account)
+        let days = await WorkBuddyGrowthAPI.streakDays(account)
+
         travelState = st.state
         balance = q.balance
         cost = q.cost
         affordable = q.affordable
+        tasks = list
+        chances = ch
+        streakDays = days
+        loadingTasks = false
 
         if st.state.isEmpty {
             message = "没读到旅行状态（\(JSONHelp.str(st.detail["err"], "接口没返回 state"))）"
@@ -485,7 +562,23 @@ struct GrowthView: View {
         busy = false
     }
 
-    private func claim() async {
+    private func claimAll() async {
+        busy = true
+        let r = await WorkBuddyGrowthAPI.claimAllTasks(account)
+        message = r.detail
+        tasks = await WorkBuddyGrowthAPI.tasks(account)
+        busy = false
+    }
+
+    private func draw() async {
+        busy = true
+        let r = await WorkBuddyGrowthAPI.lotteryDraw(account)
+        message = r.msg
+        chances = await WorkBuddyGrowthAPI.lotteryChances(account)
+        busy = false
+    }
+
+    private func claimTravel() async {
         busy = true
         let r = await WorkBuddyGrowthAPI.claimTravel(account)
         message = r.msg
@@ -507,6 +600,7 @@ struct GrowthView: View {
         busy = false
     }
 }
+
 
 // MARK: - 关于
 
