@@ -13,6 +13,8 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
     private let global: Bool
     private let name: String
     private var finished = false
+    /// WorkBuddy 的授权页地址（用系统浏览器打开时要用）
+    private(set) var authURL: String = ""
 
     init(platform: Platform, global: Bool, name: String) {
         self.platform = platform
@@ -20,6 +22,7 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
         self.name = name
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
         webView.navigationDelegate = self
@@ -58,7 +61,8 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                 return
             }
             await MainActor.run {
-                self.status = "在下方用手机号 / 微信登录，成功后自动保存"
+                self.authURL = start.authUrl
+                self.status = "用手机号登录成功后自动保存；微信登录请点右上角「用 Safari」"
                 self.load(start.authUrl)
             }
             self.pollLoop(state: start.state)
@@ -91,6 +95,25 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
             }
             await MainActor.run {
                 if !self.finished { self.status = "登录超时（10 分钟），可返回手动粘贴 token" }
+            }
+        }
+    }
+
+    /// 用系统浏览器打开同一个授权页。
+    ///
+    /// 为什么可行：WorkBuddy 的凭据是**服务端按 state 记账**的，我们靠轮询
+    /// `/v2/plugin/auth/token?state=` 取回，不依赖页面回跳。所以登录在哪个容器里做都行 ——
+    /// 微信 / QQ 的 OAuth 只有在系统浏览器里才能正常唤起微信 App。
+    func openInSystemBrowser() {
+        guard !authURL.isEmpty, let url = URL(string: authURL) else {
+            status = "还没拿到授权地址，请稍等或改用手机号登录"
+            return
+        }
+        UIApplication.shared.open(url, options: [:]) { ok in
+            DispatchQueue.main.async {
+                self.status = ok
+                    ? "已在 Safari 打开：用微信登录完成后回到本 App，会自动保存"
+                    : "打开浏览器失败，请用手机号在下方登录"
             }
         }
     }
@@ -252,7 +275,11 @@ struct LoginView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
-                if platform != .workbuddy {
+                if platform == .workbuddy {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("用 Safari") { model.openInSystemBrowser() }
+                    }
+                } else {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("完成") { model.finishCookieLogin() }
                     }
