@@ -202,6 +202,34 @@ enum WorkBuddyGrowthAPI {
         return (okCount, detail)
     }
 
+    // MARK: - 官网热力图
+
+    struct HeatData {
+        var cells: [[String: Any]] = []
+        var todayDate: String = ""
+        var todayScore: Int = 0
+    }
+
+    /// 官网签到热力图（近一年）。统计页拿它画格子 —— 本地记录重装就没了，
+    /// 官方这份才是「连登天数 / 累计天数」的正确口径。
+    static func heatCells(_ a: Account) async -> HeatData? {
+        let (code, obj) = await call(a, path: growth + "/heatmap")
+        guard code == 200 else { return nil }
+        let d = JSONHelp.dict(obj["data"]) ?? [:]
+        var out = HeatData()
+        var cells: [[String: Any]] = []
+        for c in JSONHelp.arr(d["cells"]) {
+            let date = JSONHelp.str(c["date"])
+            if date.isEmpty { continue }
+            cells.append(["date": date, "score": JSONHelp.int(c["score"], 0)])
+        }
+        out.cells = cells
+        let today = JSONHelp.dict(d["today"]) ?? [:]
+        out.todayDate = JSONHelp.str(today["date"])
+        out.todayScore = JSONHelp.int(today["score"], 0)
+        return out
+    }
+
     // MARK: - 补登卡
 
     struct MakeupInfo {

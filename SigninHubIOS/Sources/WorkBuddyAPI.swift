@@ -130,6 +130,149 @@ enum WorkBuddyAPI {
         return (total * 100).rounded() / 100
     }
 
+    // MARK: - 资产明细（汇总 / 赠送包到期）
+
+    /// 计费接口有两条路径：`/billing/meter/...` 与 `/v2/billing/meter/...`，
+    /// 不同接口认的不一样（赠送包只认不带 /v2 的，带 /v2 会 404）。这里按顺序试。
+    static func assetPost(_ path: String, _ a: Account, body: String = "{}") async -> (Int, [String: Any]) {
+        var last: (Int, [String: Any]) = (-1, [:])
+        for p in [path, "/v2" + path] {
+            let r = await post(base(a) + p, headers: headers(a, ua: assetUA), body: body)
+            last = r
+            if r.0 == 200 { return r }
+        }
+        return last
+    }
+
+    struct BalanceDetail {
+        var remaining: Double = 0
+        var used: Double = 0
+        var codes: [String] = []
+    }
+
+    /// 余额 + 资源包代码（代码是查「赠送包到期」的入参）
+    static func balanceDetail(_ a: Account) async -> BalanceDetail? {
+        let (code, obj) = await assetPost("/billing/meter/get-user-resource", a)
+        guard code == 200 else { return nil }
+        if let c = obj["code"] as? NSNumber, c.intValue != 0 { return nil }
+        guard let data = JSONHelp.dict(obj["data"]),
+              let resp = JSONHelp.dict(data["Response"]),
+              let inner = JSONHelp.dict(resp["Data"]) else { return nil }
+        let accounts = JSONHelp.arr(inner["Accounts"])
+
+        var detail = BalanceDetail()
+        for acc in accounts {
+            let rem = doubleValue(acc["CapacityRemainPrecise"]) ?? 0
+            let cycSize = doubleValue(acc["CycleCapacitySizePrecise"]) ?? 0
+            let cyc = doubleValue(acc["CycleCapacityRemainPrecise"])
+            let avail: Double
+            if let cyc = cyc, cycSize > 0 { avail = min(rem, cyc) } else { avail = rem }
+            detail.remaining += avail
+            detail.used += doubleValue(acc["CapacityUsedPrecise"]) ?? 0
+            let pc = text(acc["PackageCode"])
+            if !pc.isEmpty && !detail.codes.contains(pc) { detail.codes.append(pc) }
+        }
+        detail.remaining = (detail.remaining * 100).rounded() / 100
+        detail.used = (detail.used * 100).rounded() / 100
+        return detail
+    }
+
+    /// 积分汇总：套餐名 + 分组（套餐基础 / 赠送 / 购买 / 平台奖励）
+    static func summary(_ a: Account) async -> (plan: String, total: Double, groups: [[String: Any]])? {
+        let (code, obj) = await assetPost("/billing/meter/get-user-resource-summary", a)
+        guard code == 200 else { return nil }
+        if let c = obj["code"] as? NSNumber, c.intValue != 0 { return nil }
+        let d = JSONHelp.dict(obj["data"]) ?? [:]
+        var groups: [[String: Any]] = []
+        for g in JSONHelp.arr(d["CreditGroups"]) {
+            groups.append([
+                "kind": JSONHelp.str(g["Kind"]),
+                "name": JSONHelp.str(g["Name"]),
+                "remain": round2(doubleValue(g["CycleRemainCapacity"]) ?? 0),
+                "used": round2(doubleValue(g["CycleUsedCapacity"]) ?? 0),
+                "capacity": round2(doubleValue(g["CycleTotalCapacity"]) ?? 0),
+                "count": JSONHelp.int(g["TotalCount"], 0),
+            ])
+        }
+        return (JSONHelp.str(d["SubscriptionPackageName"]),
+                round2(doubleValue(d["TotalCredits"]) ?? 0),
+                groups)
+    }
+
+    /// 赠送包按到期日汇总，用于「7 天内过期 N 积分」提醒。
+    static func expiring(_ a: Account, codes: [String]) async -> [String: Any]? {
+        let list = Array(Set(codes.filter { !$0.isEmpty })).sorted()
+        if list.isEmpty { return nil }
+
+        var rows: [[String: Any]] = []
+        var page = 1
+        while page <= 10 {
+            guard JSONSerialization.isValidJSONObject(["PackageCodes": list, "PageNumber": page, "PageSize": 200]),
+                  let bodyData = try? JSONSerialization.data(withJSONObject: ["PackageCodes": list, "PageNumber": page, "PageSize": 200]),
+                  let body = String(data: bodyData, encoding: .utf8) else { return nil }
+            let (code, obj) = await assetPost("/billing/meter/get-user-resource-free-packages", a, body: body)
+            guard code == 200 else { return nil }
+            if let c = obj["code"] as? NSNumber, c.intValue != 0 { return nil }
+            let data = JSONHelp.dict(obj["data"]) ?? [:]
+            let pages = JSONHelp.arr(data["Accounts"])
+            rows.append(contentsOf: pages)
+            let total = JSONHelp.int(data["TotalCount"], 0)
+            if pages.isEmpty || (total > 0 && rows.count >= total) { break }
+            page += 1
+        }
+
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        fmt.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let dayFmt = DateFormatter()
+        dayFmt.locale = Locale(identifier: "en_US_POSIX")
+        dayFmt.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        dayFmt.dateFormat = "yyyy-MM-dd"
+
+        let now = Date()
+        var buckets: [String: Double] = [:]
+        for row in rows {
+            let remRaw = row["CycleCapacityRemainPrecise"] ?? row["CapacityRemainPrecise"]
+            guard let rem = doubleValue(remRaw), rem > 0 else { continue }
+            let ts = text(row["CycleEndTime"]).trimmingCharacters(in: .whitespaces)
+            if ts.isEmpty { continue }
+            guard let end = fmt.date(from: ts), end > now else { continue }
+            buckets[dayFmt.string(from: end), default: 0] += rem
+        }
+        if buckets.isEmpty { return nil }
+
+        let sortedDays = buckets.keys.sorted()
+        guard let firstDay = sortedDays.first else { return nil }
+        let cal = Calendar(identifier: .gregorian)
+        let today = cal.startOfDay(for: now)
+
+        func within(_ days: Int) -> Double {
+            var sum = 0.0
+            for (day, value) in buckets {
+                guard let d = dayFmt.date(from: day) else { continue }
+                let diff = cal.dateComponents([.day], from: today, to: cal.startOfDay(for: d)).day ?? 9999
+                if diff <= days { sum += value }
+            }
+            return round2(sum)
+        }
+
+        var arr: [[String: Any]] = []
+        for day in sortedDays {
+            arr.append(["date": day, "amount": round2(buckets[day] ?? 0)])
+        }
+        // next.date 用 MM-dd（网页直接展示）
+        let nextDate = String(firstDay.suffix(5))
+        return [
+            "next": ["amount": round2(buckets[firstDay] ?? 0), "date": nextDate],
+            "d7": within(7),
+            "d30": within(30),
+            "buckets": arr,
+        ]
+    }
+
+    static func round2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
+
     // MARK: - 续期
 
     /// 用 refreshToken 换新的 accessToken（移植自 `AuthHelpers.refresh`）。

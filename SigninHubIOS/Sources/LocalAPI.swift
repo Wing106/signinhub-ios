@@ -179,13 +179,42 @@ enum LocalAPI {
             ])
         }
 
+        // 近 7 天：优先用官网热力图（heatCache 里那份），否则退回本机记录
+        let heat = heatDays()
+        let cal = Calendar(identifier: .gregorian)
+        let dayFmt = DateFormatter()
+        dayFmt.dateFormat = "yyyy-MM-dd"
+        let labels = ["日", "一", "二", "三", "四", "五", "六"]
+        let todayStart = cal.startOfDay(for: Date())
+        var week: [[String: Any]] = []
+        for offset in stride(from: 6, through: 0, by: -1) {
+            guard let d = cal.date(byAdding: .day, value: -offset, to: todayStart) else { continue }
+            let key = dayFmt.string(from: d)
+            var ok = heat.contains(key)
+            if !ok {
+                ok = AppStore.shared.history.contains {
+                    ($0.status == "success" || $0.status == "already") && dayFmt.string(from: $0.date) == key
+                }
+            }
+            let wd = cal.component(.weekday, from: d) - 1
+            week.append(["day": key, "weekday": labels[max(0, min(6, wd))], "ok": ok])
+        }
+
+        let todayRows = AppStore.shared.history.filter { cal.isDateInToday($0.date) }
+        let dayStats: [String: Any] = [
+            "total": todayRows.count,
+            "success": todayRows.filter { $0.status == "success" }.count,
+            "already": todayRows.filter { $0.status == "already" }.count,
+            "fail": todayRows.filter { $0.status == "fail" }.count,
+        ]
+
         return [
             "ok": true,
             "day": today(),
             "providers": providers,
-            "stats": ["total": 0, "success": 0, "already": 0, "fail": 0],
-            "week": [],
-            "streak": 0,
+            "stats": dayStats,
+            "week": week,
+            "streak": streakFromHeat(heat),
             "local_mode": true,
             "crypto_ok": true,
             "creds_lost": false,
@@ -303,30 +332,121 @@ enum LocalAPI {
         return ["ok": true, "logs": Array(rows)]
     }
 
-    static func statsPayload() -> [String: Any] {
-        let history = AppStore.shared.history
-        let cal = Calendar.current
-        let todayRows = history.filter { cal.isDateInToday($0.date) }
-        let success = todayRows.filter { $0.status == "success" }.count
-        let already = todayRows.filter { $0.status == "already" }.count
-        let fail = todayRows.filter { $0.status == "fail" }.count
-        return ["ok": true,
-                "today": ["total": todayRows.count, "success": success, "already": already, "fail": fail],
-                "week": [], "month": [], "streak": 0]
+    /// 记录里存的是中文平台名，统计要按 provider key 归并
+    static func platformKeyFromTitle(_ title: String) -> String {
+        switch title {
+        case "华为码道": return "huawei"
+        case "百度搭子", "百度千帆": return "qianfan"
+        default: return "workbuddy"
+        }
     }
 
-    static func heatPayload() -> [String: Any] {
+    /// 与安卓 `/api/stats` 同口径：by_provider / month_done_days / month / totals
+    static func statsPayload() -> [String: Any] {
+        var per: [String: [String: Any]] = [:]
+        var monthDoneDays: [String: Int] = [:]
+        let month = String(today().prefix(7))
+        var seen = Set<String>()
+        let dayFmt = DateFormatter()
+        dayFmt.dateFormat = "yyyy-MM-dd"
+
+        var totals: [String: Int] = ["total": 0, "success": 0, "already": 0, "fail": 0]
+
+        for r in AppStore.shared.history {
+            let key = platformKeyFromTitle(r.platform)
+            var bucket = per[key] ?? [:]
+            bucket[r.status] = JSONHelp.int(bucket[r.status], 0) + 1
+            per[key] = bucket
+
+            totals["total"] = (totals["total"] ?? 0) + 1
+            if totals[r.status] != nil { totals[r.status] = (totals[r.status] ?? 0) + 1 }
+
+            let day = dayFmt.string(from: r.date)
+            if day.hasPrefix(month) && (r.status == "success" || r.status == "already") {
+                let k = key + "|" + day
+                if seen.insert(k).inserted {
+                    monthDoneDays[key] = (monthDoneDays[key] ?? 0) + 1
+                }
+            }
+        }
+
+        return [
+            "by_provider": per,
+            "month_done_days": monthDoneDays,
+            "month": month,
+            "totals": totals,
+        ]
+    }
+
+    static var heatCache: (at: Date, payload: [String: Any])?
+
+    /// 官网热力图。拿不到就退回本机记录。
+    static func heatPayload() async -> [String: Any] {
+        guard let account = growthAccount() else {
+            return ["ok": false, "error": "还没登录 WorkBuddy", "cells": [], "today": [:]
+            ]
+        }
         var cells: [[String: Any]] = []
+        var todayInfo: [String: Any] = ["date": today(), "score": 0]
+
+        if let data = await WorkBuddyGrowthAPI.heatCells(account) {
+            cells = data.cells
+            todayInfo = ["date": data.todayDate.isEmpty ? today() : data.todayDate,
+                         "score": data.todayScore]
+        } else {
+            var byDay: [String: Int] = [:]
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd"
+            for r in AppStore.shared.history where r.status == "success" || r.status == "already" {
+                byDay[f.string(from: r.date), default: 0] += 1
+            }
+            for (k, v) in byDay.sorted(by: { $0.key < $1.key }) {
+                cells.append(["date": k, "score": v])
+            }
+        }
+
+        let payload: [String: Any] = ["ok": true, "cells": cells, "today": todayInfo]
+        heatCache = (Date(), payload)
+        return payload
+    }
+
+    /// 缓存里的「有签到的日子」集合；过期或没数据时返回空集
+    static func heatDays() -> Set<String> {
+        guard let c = heatCache, Date().timeIntervalSince(c.at) < 600 else { return [] }
+        let cells = JSONHelp.arr(c.payload["cells"])
+        var set = Set<String>()
+        for cell in cells where JSONHelp.int(cell["score"], 0) > 0 {
+            let d = JSONHelp.str(cell["date"])
+            if !d.isEmpty { set.insert(d) }
+        }
+        return set
+    }
+
+    /// 从今天往前数连续有签到的天数
+    static func streakFromHeat(_ days: Set<String>) -> Int {
+        if days.isEmpty { return 0 }
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
-        var byDay: [String: Int] = [:]
-        for r in AppStore.shared.history where r.status == "success" || r.status == "already" {
-            byDay[f.string(from: r.date), default: 0] += 1
+        let cal = Calendar(identifier: .gregorian)
+        var count = 0
+        var cursor = Date()
+        while count < 400 {
+            let key = f.string(from: cursor)
+            if days.contains(key) {
+                count += 1
+            } else if count == 0 {
+                // 今天还没签：从昨天开始数（避免刚过零点就显示 0）
+                guard let y = cal.date(byAdding: .day, value: -1, to: cursor) else { break }
+                if !days.contains(f.string(from: y)) { break }
+                cursor = y
+                continue
+            } else {
+                break
+            }
+            guard let prev = cal.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = prev
         }
-        for (date, score) in byDay.sorted(by: { $0.key < $1.key }) {
-            cells.append(["date": date, "score": score])
-        }
-        return ["ok": true, "cells": cells, "today": ["date": today(), "score": byDay[today()] ?? 0]]
+        return count
     }
 
     static func wbAccountsPayload() -> [String: Any] {
@@ -345,31 +465,48 @@ enum LocalAPI {
         return ["ok": true, "list": rows]
     }
 
+    static var assetsCache: [String: (at: Date, payload: [String: Any])] = [:]
+
+    /// 资产卡：余额 + 分组明细 + 到期提醒。
     static func assetsPayload(needRefresh: Bool) async -> [String: Any] {
         let accounts = AppStore.shared.accounts.filter { $0.platform == .workbuddy }
         guard let main = accounts.first else {
             return ["ok": false, "error": "还没有 WorkBuddy 账号"]
         }
-        var remaining = AppStore.shared.balances[main.id] ?? -1
-        if needRefresh || remaining < 0 {
-            let value = await WorkBuddyAPI.balance(main)
-            if value >= 0 {
-                remaining = value
-                await MainActor.run { AppStore.shared.setBalance(main.id, value) }
-            }
+
+        let cached = assetsCache[main.id]
+        if !needRefresh, let c = cached, Date().timeIntervalSince(c.at) < 120 {
+            return c.payload
         }
-        guard remaining >= 0 else {
+
+        guard let detail = await WorkBuddyAPI.balanceDetail(main) else {
+            if let c = cached { return c.payload }
             return ["ok": false, "error": "查询余额失败，稍后重试"]
         }
-        return [
+
+        var payload: [String: Any] = [
             "ok": true,
-            "remaining": remaining,
-            "used_total": NSNull() as Any,
-            "official_total": remaining,
+            "remaining": detail.remaining,
+            "used_total": detail.used,
+            "official_total": detail.remaining,
             "plan_name": "",
             "groups": [],
             "expiring": NSNull() as Any,
         ]
+
+        if let sum = await WorkBuddyAPI.summary(main) {
+            payload["plan_name"] = sum.plan
+            payload["groups"] = sum.groups
+            if sum.total > 0 { payload["official_total"] = sum.total }
+        }
+
+        if let exp = await WorkBuddyAPI.expiring(main, codes: detail.codes) {
+            payload["expiring"] = exp
+        }
+
+        await MainActor.run { AppStore.shared.setBalance(main.id, detail.remaining) }
+        assetsCache[main.id] = (Date(), payload)
+        return payload
     }
 
     // MARK: - 成长中心
