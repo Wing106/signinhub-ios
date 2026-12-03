@@ -12,6 +12,15 @@
 <link rel="icon" href="/static/icon-192.png" />
 <title>签到中心</title>
 <link rel="stylesheet" href="/static/app.css?v=295" />
+    <style id="ios-hide">
+      /* iOS 版：系统不提供精确闹钟与后台保活，这三个面板在 iOS 上无法工作。
+         只隐藏不删除 DOM —— app.js 会 getElementById 取节点，删了会整页白屏。 */
+      #schedPanel, #autoPanel, #bgPanel { display: none !important; }
+      /* 这两块是连「电脑端后端」用的（局域网地址 + 访问口令），iOS 是本地模式，填了也没用 */
+      #pcPanel, #tokenPanel { display: none !important; }
+      /* 通知走 webhook / 企业微信，iOS 版未实现，留着就是死按钮 */
+      #notifyPanel { display: none !important; }
+    </style>
 </head>
 <body>
   <div class="reveal-mask" id="revealMask"><span></span></div>
@@ -307,7 +316,7 @@
       </section>
 
       <div class="view-body">
-        <section class="panel">
+        <section class="panel" id="pcPanel">
           <div class="panel-head"><h2>连接电脑端</h2><span class="conn-dot" id="connDot"></span></div>
           <label class="field">服务地址
             <input id="serverUrl" placeholder="http://192.168.1.100:8787" />
@@ -318,7 +327,7 @@
           <p class="muted small">口令只保存在当前标签页（关掉浏览器即失效），不写入本地长期存储。</p>
         </section>
 
-        <section class="panel">
+        <section class="panel" id="tokenPanel">
           <div class="panel-head"><h2>访问口令</h2><span class="muted small" id="tokenState"></span></div>
           <p class="muted small">设置后，同一局域网的其他人打开也不能乱点你的签到。</p>
           <label class="field" style="margin-top:10px">新口令<input id="newToken" type="password" placeholder="至少 6 位，留空表示不改" /></label>
@@ -356,7 +365,7 @@
           <div id="providerEditors"></div>
         </section>
 
-        <section class="panel">
+        <section class="panel" id="schedPanel">
           <div class="panel-head"><h2>每日自动签到</h2><label class="switch"><input type="checkbox" id="autoOn"><span></span></label></div>
           <p class="muted small">设置后每天到点自动签到（需电脑端常开）。时间和随机浮动默认锁定，点「设置定时」一起解锁后再调。</p>
           <div class="time-wheel" id="timeWheelBox">
