@@ -1,0 +1,156 @@
+import Foundation
+import SwiftUI
+
+/// 全局状态。刻意不加 @MainActor：所有异步回来的状态更新都显式 MainActor.run，
+/// 这样 AppDelegate 的后台任务也能安全调用，不会被隔离检查卡住编译。
+final class AppStore: ObservableObject, @unchecked Sendable {
+
+    static let shared = AppStore()
+
+    @Published private(set) var accounts: [WbAccount] = []
+    @Published private(set) var history: [HistoryRecord] = []
+    @Published private(set) var running: Set<String> = []
+    @Published private(set) var messages: [String: String] = [:]
+    @Published private(set) var balances: [String: Double] = [:]
+    @Published private(set) var streaks: [String: Int] = [:]
+    @Published private(set) var lastRunAt: Date?
+
+    private let accountsKey = "accounts.v1"
+    private let historyKey = "history.v1"
+    private let lastRunKey = "lastRunAt.v1"
+
+    private init() {
+        load()
+    }
+
+    // MARK: - 持久化
+
+    func load() {
+        if let data = KeychainStore.get(accountsKey),
+           let list = try? JSONDecoder().decode([WbAccount].self, from: data) {
+            accounts = list
+        }
+        if let data = UserDefaults.standard.data(forKey: historyKey),
+           let list = try? JSONDecoder().decode([HistoryRecord].self, from: data) {
+            history = list
+        }
+        lastRunAt = UserDefaults.standard.object(forKey: lastRunKey) as? Date
+    }
+
+    private func saveAccounts() {
+        if let data = try? JSONEncoder().encode(accounts) {
+            KeychainStore.set(data, for: accountsKey)
+        }
+    }
+
+    private func saveHistory() {
+        if let data = try? JSONEncoder().encode(history) {
+            UserDefaults.standard.set(data, forKey: historyKey)
+        }
+    }
+
+    private func markRun() {
+        let now = Date()
+        UserDefaults.standard.set(now, forKey: lastRunKey)
+        lastRunAt = now
+    }
+
+    // MARK: - 账号增删改
+
+    func add(_ account: WbAccount) {
+        accounts.append(account)
+        saveAccounts()
+    }
+
+    func update(_ account: WbAccount) {
+        guard let idx = accounts.firstIndex(where: { $0.id == account.id }) else { return }
+        accounts[idx] = account
+        saveAccounts()
+    }
+
+    func remove(id: String) {
+        accounts.removeAll { $0.id == id }
+        balances[id] = nil
+        messages[id] = nil
+        streaks[id] = nil
+        saveAccounts()
+    }
+
+    // MARK: - 签到
+
+    func checkin(_ account: WbAccount) async {
+        let alreadyRunning = await MainActor.run { () -> Bool in
+            if running.contains(account.id) { return true }
+            running.insert(account.id)
+            messages[account.id] = "签到中…"
+            return false
+        }
+        if alreadyRunning { return }
+
+        let outcome = await WorkBuddyAPI.checkin(account)
+        let displayName = account.name.isEmpty ? (account.uid.isEmpty ? "WorkBuddy 账号" : account.uid) : account.name
+
+        await MainActor.run {
+            running.remove(account.id)
+            messages[account.id] = outcome.message
+            if outcome.held >= 0 { balances[account.id] = outcome.held }
+            if outcome.streak > 0 { streaks[account.id] = outcome.streak }
+
+            let record = HistoryRecord(
+                accountId: account.id,
+                name: displayName,
+                status: outcome.status,
+                message: outcome.message,
+                gained: outcome.gained,
+                date: Date()
+            )
+            history.insert(record, at: 0)
+            if history.count > 300 { history = Array(history.prefix(300)) }
+            saveHistory()
+            markRun()
+        }
+    }
+
+    func checkinAll() async {
+        let list = accounts
+        for account in list {
+            if Task.isCancelled { return }
+            await checkin(account)
+        }
+    }
+
+    func refreshBalances() async {
+        for account in accounts {
+            if Task.isCancelled { return }
+            let value = await WorkBuddyAPI.balance(account)
+            if value >= 0 {
+                await MainActor.run { balances[account.id] = value }
+            }
+        }
+    }
+
+    // MARK: - 判断
+
+    func checkedInToday(_ id: String) -> Bool {
+        let cal = Calendar.current
+        return history.contains {
+            $0.accountId == id
+                && ($0.status == "success" || $0.status == "already")
+                && cal.isDateInToday($0.date)
+        }
+    }
+
+    /// 打开 App / 后台刷新时调用：只补今天还没签的账号。
+    func autoRunIfNeeded() async {
+        let pending = accounts.filter { !checkedInToday($0.id) }
+        guard !pending.isEmpty else {
+            await refreshBalances()
+            return
+        }
+        for account in pending {
+            if Task.isCancelled { return }
+            await checkin(account)
+        }
+        await refreshBalances()
+    }
+}

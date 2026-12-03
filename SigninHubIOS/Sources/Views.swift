@@ -1,0 +1,312 @@
+import SwiftUI
+
+struct ContentView: View {
+    @ObservedObject var store: AppStore
+
+    var body: some View {
+        TabView {
+            NavigationView { AccountListView(store: store) }
+                .navigationViewStyle(StackNavigationViewStyle())
+                .tabItem { Label("签到", systemImage: "checkmark.seal.fill") }
+
+            NavigationView { HistoryView(store: store) }
+                .navigationViewStyle(StackNavigationViewStyle())
+                .tabItem { Label("记录", systemImage: "list.bullet.rectangle") }
+
+            NavigationView { AboutView() }
+                .navigationViewStyle(StackNavigationViewStyle())
+                .tabItem { Label("关于", systemImage: "info.circle") }
+        }
+    }
+}
+
+// MARK: - 账号列表
+
+struct AccountListView: View {
+    @ObservedObject var store: AppStore
+    @State private var showingAdd = false
+    @State private var busyAll = false
+
+    var body: some View {
+        List {
+            if store.accounts.isEmpty {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("还没有账号").font(.headline)
+                        Text("点右上角 + 添加 WorkBuddy 账号：粘贴 accessToken，UID 可选。添加后会自动查一次余额。")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+
+            ForEach(store.accounts) { account in
+                AccountRow(store: store, account: account)
+            }
+            .onDelete { offsets in
+                for index in offsets {
+                    store.remove(id: store.accounts[index].id)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("签到")
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button(busyAll ? "签到中…" : "一键签到") {
+                    guard !store.accounts.isEmpty, !busyAll else { return }
+                    busyAll = true
+                    Task { @MainActor in
+                        await store.checkinAll()
+                        busyAll = false
+                    }
+                }
+                .disabled(store.accounts.isEmpty || busyAll)
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    showingAdd = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+            }
+        }
+        .sheet(isPresented: $showingAdd) {
+            AddAccountView(store: store)
+        }
+        .onAppear {
+            Task { @MainActor in
+                await store.refreshBalances()
+            }
+        }
+    }
+}
+
+struct AccountRow: View {
+    @ObservedObject var store: AppStore
+    let account: WbAccount
+
+    private var title: String {
+        if !account.name.isEmpty { return account.name }
+        if !account.uid.isEmpty { return account.uid }
+        return "WorkBuddy 账号"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.headline)
+                if account.global {
+                    Text("国际版")
+                        .font(.caption2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.15))
+                        .cornerRadius(4)
+                }
+                Spacer()
+                if store.running.contains(account.id) {
+                    ProgressView()
+                } else {
+                    Button("签到") {
+                        Task { @MainActor in
+                            await store.checkin(account)
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundColor(.accentColor)
+                }
+            }
+
+            HStack(spacing: 12) {
+                if let value = store.balances[account.id] {
+                    Text("余额 \(WorkBuddyAPI.fmt(value))")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                if let streak = store.streaks[account.id], streak > 0 {
+                    Text("连续 \(streak) 天")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                if store.checkedInToday(account.id) {
+                    Text("今日已签")
+                        .font(.subheadline)
+                        .foregroundColor(.green)
+                }
+            }
+
+            if let message = store.messages[account.id], !message.isEmpty {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+// MARK: - 添加账号
+
+struct AddAccountView: View {
+    @ObservedObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var token = ""
+    @State private var uid = ""
+    @State private var enterpriseId = ""
+    @State private var domain = ""
+    @State private var global = false
+
+    private var trimmedToken: String {
+        token.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section(header: Text("账号")) {
+                    TextField("备注名（可空）", text: $name)
+                    TextField("UID（可空，建议填）", text: $uid)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Toggle("国际版（workbuddy.ai）", isOn: $global)
+                }
+
+                Section(header: Text("凭据")) {
+                    TextField("accessToken", text: $token)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                }
+
+                Section(header: Text("高级（一般留空）")) {
+                    TextField("enterpriseId", text: $enterpriseId)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    TextField("domain", text: $domain)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                }
+
+                Section {
+                    Text("token 只存本机 Keychain，不上传任何服务器。国际版账号没有签到活动，只能查余额。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+            }
+            .navigationTitle("添加账号")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        let account = WbAccount(
+                            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                            uid: uid.trimmingCharacters(in: .whitespacesAndNewlines),
+                            enterpriseId: enterpriseId.trimmingCharacters(in: .whitespacesAndNewlines),
+                            domain: domain.trimmingCharacters(in: .whitespacesAndNewlines),
+                            global: global,
+                            accessToken: trimmedToken
+                        )
+                        store.add(account)
+                        dismiss()
+                    }
+                    .disabled(trimmedToken.isEmpty)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 记录
+
+struct HistoryView: View {
+    @ObservedObject var store: AppStore
+
+    var body: some View {
+        List(store.history) { record in
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(record.name).font(.subheadline).bold()
+                    Text(record.message)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(statusText(record.status))
+                        .font(.caption)
+                        .foregroundColor(statusColor(record.status))
+                    Text(timeText(record.date))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .listStyle(.plain)
+        .navigationTitle("记录")
+    }
+
+    private func statusText(_ status: String) -> String {
+        switch status {
+        case "success": return "成功"
+        case "already": return "已签"
+        default: return "失败"
+        }
+    }
+
+    private func statusColor(_ status: String) -> Color {
+        switch status {
+        case "success": return .green
+        case "already": return .orange
+        default: return .red
+        }
+    }
+
+    private func timeText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
+// MARK: - 关于
+
+struct AboutView: View {
+    var body: some View {
+        List {
+            Section(header: Text("这是什么")) {
+                Text("WorkBuddy 签到工具（非官方 iOS 版）。通过官方活动接口查询余额、执行每日签到。")
+                    .font(.footnote)
+            }
+
+            Section(header: Text("与安卓版的差异")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("· 目前只移植了 WorkBuddy 一个平台")
+                    Text("· iOS 不允许后台精确定时，自动签到只能在打开 App 或系统给机会时补签")
+                    Text("· 没有应用内 OTA：更新请重新安装 ipa")
+                }
+                .font(.footnote)
+            }
+
+            Section(header: Text("开源声明")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("签到逻辑移植自 Ayanguser/SigninHub（CC BY-NC-SA 4.0），原作者署名保留。")
+                    Text("本移植遵循同一协议：非商用、署名、相同方式共享。")
+                }
+                .font(.footnote)
+            }
+
+            Section(header: Text("隐私")) {
+                Text("签到请求由本机直连官方接口，token 存 Keychain，不上传第三方。")
+                    .font(.footnote)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("关于")
+    }
+}

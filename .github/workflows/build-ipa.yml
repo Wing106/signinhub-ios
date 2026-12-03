@@ -1,0 +1,63 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 30
+
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 生成 Xcode 工程
+        run: xcodegen generate
+
+      - name: 编译（不签名，给巨魔用）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project SigninHubIOS.xcodeproj \
+            -scheme SigninHubIOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: 打包 ipa
+        run: |
+          set -e
+          APP="build/Build/Products/Release-iphoneos/SigninHubIOS.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::没有找到编译产物 $APP"
+            find build/Build/Products -maxdepth 3 -name "*.app" || true
+            exit 1
+          fi
+          rm -rf out && mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out
+          zip -qry SigninHub-iOS-unsigned.ipa Payload
+          ls -lh SigninHub-iOS-unsigned.ipa
+          echo "---- 基本信息 ----"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/SigninHubIOS.app/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" Payload/SigninHubIOS.app/Info.plist || true
+          lipo -info Payload/SigninHubIOS.app/SigninHubIOS || true
+
+      - name: 上传 ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: SigninHub-iOS-ipa
+          path: out/SigninHub-iOS-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30

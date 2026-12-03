@@ -1,0 +1,237 @@
+import Foundation
+
+/// WorkBuddy 签到与余额查询。
+///
+/// 逻辑移植自 Ayanguser/SigninHub 的 `LocalCheckin.workbuddy` / `WbAssets.balance`（CC BY-NC-SA 4.0）。
+/// 关键口径（照抄原实现，勿改）：
+///  - 余额不能用 `total_credits`（那是活动累计发放），必须走 get-user-resource，
+///    逐个资源包取 min(CapacityRemainPrecise, CycleCapacityRemainPrecise) 求和。
+///  - `code != 0` 或没有 `data`、`active=false`，都收敛成「无活动」而不是失败。
+enum WorkBuddyAPI {
+
+    static let cnBilling = "https://www.codebuddy.cn"
+    static let cnWeb = "https://www.workbuddy.cn"
+    static let aiBilling = "https://www.workbuddy.ai"
+
+    /// 签到用的 UA（对齐官方 CLI）
+    static let checkinUA = "CLI/2.63.2 CodeBuddy/2.63.2"
+    /// 余额接口用的是浏览器 UA
+    static let assetUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+
+    // MARK: - 基础
+
+    static func base(_ a: WbAccount) -> String {
+        if a.global { return aiBilling }
+        let d = a.domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if d == "workbuddy.cn" || d == "www.workbuddy.cn" { return cnWeb }
+        return cnBilling
+    }
+
+    static func headers(_ a: WbAccount, ua: String) -> [String: String] {
+        let root = base(a)
+        var h: [String: String] = [
+            "Accept": "application/json, text/plain, */*",
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            "Origin": root,
+            "Referer": root + "/",
+            "User-Agent": ua,
+            "Authorization": "Bearer " + a.accessToken,
+        ]
+        if !a.uid.isEmpty { h["X-User-Id"] = a.uid }
+        if !a.enterpriseId.isEmpty {
+            h["X-Enterprise-Id"] = a.enterpriseId
+            h["X-Tenant-Id"] = a.enterpriseId
+        }
+        if !a.domain.isEmpty { h["X-Domain"] = a.domain }
+        return h
+    }
+
+    @discardableResult
+    static func post(_ urlString: String, headers: [String: String], body: String = "{}") async -> (Int, [String: Any]) {
+        guard let url = URL(string: urlString) else { return (-1, [:]) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = body.data(using: .utf8)
+        req.timeoutInterval = 30
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            return (code, obj)
+        } catch {
+            return (-1, ["err": error.localizedDescription])
+        }
+    }
+
+    // MARK: - JSON 取值（兼容 Kotlin 的 optXxx 语义）
+
+    static func intValue(_ v: Any?, _ fallback: Int = 0) -> Int {
+        if let n = v as? NSNumber { return n.intValue }
+        if let s = v as? String, let i = Int(s) { return i }
+        if let d = v as? Double { return Int(d) }
+        return fallback
+    }
+
+    static func doubleValue(_ v: Any?) -> Double? {
+        if let n = v as? NSNumber { return n.doubleValue }
+        if let s = v as? String { return Double(s) }
+        return nil
+    }
+
+    static func boolValue(_ v: Any?, _ fallback: Bool = false) -> Bool {
+        if let b = v as? Bool { return b }
+        if let n = v as? NSNumber { return n.boolValue }
+        if let s = v as? String {
+            let t = s.trimmingCharacters(in: .whitespaces).lowercased()
+            if t == "true" || t == "1" { return true }
+            if t == "false" || t == "0" { return false }
+        }
+        return fallback
+    }
+
+    static func text(_ v: Any?) -> String {
+        if let s = v as? String { return s }
+        if let n = v as? NSNumber { return n.stringValue }
+        return ""
+    }
+
+    static func fmt(_ v: Double) -> String {
+        if v == v.rounded() { return String(Int(v)) }
+        return String(format: "%.2f", v)
+    }
+
+    // MARK: - 余额
+
+    /// 当前持有可用积分；查询失败返回 -1（调用方保持原值，绝不臆测成 0）。
+    static func balance(_ a: WbAccount) async -> Double {
+        let (code, obj) = await post(base(a) + "/v2/billing/meter/get-user-resource",
+                                     headers: headers(a, ua: assetUA))
+        guard code == 200 else { return -1 }
+        if let c = obj["code"] as? NSNumber, c.intValue != 0 { return -1 }
+
+        guard
+            let data = obj["data"] as? [String: Any],
+            let resp = data["Response"] as? [String: Any],
+            let inner = resp["Data"] as? [String: Any],
+            let accounts = inner["Accounts"] as? [[String: Any]]
+        else { return 0 }
+
+        var total = 0.0
+        for acc in accounts {
+            let rem = doubleValue(acc["CapacityRemainPrecise"]) ?? 0
+            let cycSize = doubleValue(acc["CycleCapacitySizePrecise"]) ?? 0
+            let cyc = doubleValue(acc["CycleCapacityRemainPrecise"])
+            let avail: Double
+            if let cyc = cyc, cycSize > 0 { avail = min(rem, cyc) } else { avail = rem }
+            total += avail
+        }
+        return (total * 100).rounded() / 100
+    }
+
+    // MARK: - 签到
+
+    static func noActivityText(_ global: Bool) -> String {
+        global ? "国际版账号没有签到活动（只能读余额）" : "该账号当前没有可领取的签到活动"
+    }
+
+    static func checkin(_ a: WbAccount) async -> CheckinOutcome {
+        var out = CheckinOutcome()
+        let token = a.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if token.isEmpty {
+            out.status = "fail"
+            out.message = "缺少 accessToken：请重新添加账号"
+            return out
+        }
+
+        let root = base(a)
+        let h = headers(a, ua: checkinUA)
+
+        let (stCode, st) = await post(root + "/v2/billing/meter/checkin-activity-status", headers: h)
+        if stCode == 401 || stCode == 403 {
+            out.status = "fail"
+            out.message = "凭据被拒绝（HTTP \(stCode)），token 可能过期"
+            out.held = await balance(a)
+            return out
+        }
+
+        let code = intValue(st["code"], -1)
+        let data = st["data"] as? [String: Any]
+
+        // 官方客户端对「code != 0 或没有 data」直接当作没有活动
+        if code != 0 || data == nil {
+            let held = await balance(a)
+            let raw = text(st["msg"])
+            let why = raw.isEmpty ? "上游未返回签到活动" : String(raw.prefix(80))
+            out.status = "already"
+            out.message = noActivityText(a.global) + " · " + why + (held >= 0 ? " · 当前积分 \(fmt(held))" : "")
+            out.held = held
+            return out
+        }
+
+        guard let d = data else { return out }
+
+        if !boolValue(d["active"], true) {
+            let held = await balance(a)
+            out.status = "already"
+            out.message = noActivityText(a.global) + " · 活动未开启或已结束" + (held >= 0 ? " · 当前积分 \(fmt(held))" : "")
+            out.held = held
+            return out
+        }
+
+        let checked = boolValue(d["today_checked_in"], false)
+        var streak = intValue(d["streak_days"], 0)
+        let credit = intValue(d["today_credit"], intValue(d["daily_credit"], 0))
+        var held = await balance(a)
+
+        if checked {
+            out.status = "already"
+            out.message = "今日已签到"
+                + (streak > 0 ? " · 连续 \(streak) 天" : "")
+                + (credit > 0 ? " · 今日 \(credit) 积分" : "")
+            out.gained = credit > 0 ? "+\(credit)" : ""
+            out.held = held
+            out.streak = streak
+            return out
+        }
+
+        let (cCode, cl) = await post(root + "/v2/billing/meter/daily-checkin", headers: h)
+        if cCode == 401 || cCode == 403 {
+            out.status = "fail"
+            out.message = "领取时凭据被拒绝（HTTP \(cCode)）"
+            out.held = held
+            out.streak = streak
+            return out
+        }
+
+        let c2 = intValue(cl["code"], -1)
+        if c2 != 0 {
+            // 10001 = 风控/网关层拒绝，桌面端靠 X-Device-Token 才能过，这里只能如实说明
+            let heldNo = await balance(a)
+            let raw = text(cl["msg"])
+            let why = raw.isEmpty ? "上游拒绝（code=\(c2)）" : String(raw.prefix(80))
+            out.status = "already"
+            out.message = noActivityText(a.global) + " · " + why + (heldNo >= 0 ? " · 当前积分 \(fmt(heldNo))" : "")
+            out.held = heldNo
+            out.streak = streak
+            return out
+        }
+
+        let cd = cl["data"] as? [String: Any] ?? [:]
+        let gained = intValue(cd["today_credit"], intValue(cd["daily_credit"], credit))
+        let streakAfter = intValue(cd["streak_days"], streak)
+        let after = await balance(a)
+        if after >= 0 { held = after }
+
+        out.status = "success"
+        out.message = "签到成功"
+            + (gained > 0 ? " · +\(gained) 积分" : "")
+            + (streakAfter > 0 ? " · 连续 \(streakAfter) 天" : "")
+        out.gained = gained > 0 ? "+\(gained)" : ""
+        out.held = held
+        out.streak = streakAfter
+        streak = streakAfter
+        return out
+    }
+}
