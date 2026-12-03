@@ -169,7 +169,14 @@ struct AccountRow: View {
 
 struct AddAccountView: View {
     @ObservedObject var store: AppStore
+    var preset: Platform = .workbuddy
     @Environment(\.dismiss) private var dismiss
+
+    init(store: AppStore, preset: Platform = .workbuddy) {
+        self.store = store
+        self.preset = preset
+        _platform = State(initialValue: preset)
+    }
 
     @State private var platform: Platform = .workbuddy
     @State private var name = ""

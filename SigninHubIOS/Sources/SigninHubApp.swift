@@ -6,6 +6,7 @@ struct SigninHubApp: App {
     @StateObject private var store = AppStore.shared
     @StateObject private var shell = WebShell()
     @State private var showAddAccount = false
+    @State private var pendingPlatform: Platform = .workbuddy
 
     var body: some Scene {
         WindowGroup {
@@ -16,13 +17,19 @@ struct SigninHubApp: App {
                     WebShellContainer(shell: shell)
                 }
             }
-            .sheet(isPresented: $showAddAccount) {
-                AddAccountView(store: store)
+            .sheet(isPresented: $showAddAccount, onDismiss: {
+                // 登录/添加完回来，让网页重新拉一次数据，否则要等它 25 秒轮询才刷出卡片
+                shell.webView.reload()
+            }) {
+                AddAccountView(store: store, preset: pendingPlatform)
             }
             .onChange(of: shell.uiAction) { value in
                 guard let value = value else { return }
-                let action = value.split(separator: "|", maxSplits: 1).first.map(String.init) ?? value
+                let parts = value.split(separator: "|", maxSplits: 1).map(String.init)
+                let action = parts.first ?? value
+                let arg = parts.count > 1 ? parts[1] : ""
                 if action == "login" || action == "accounts" {
+                    pendingPlatform = SigninHubApp.platform(from: arg)
                     showAddAccount = true
                 }
                 shell.uiAction = nil
@@ -34,6 +41,15 @@ struct SigninHubApp: App {
                     AppDelegate.scheduleRefresh()
                 }
             }
+        }
+    }
+
+    /// 网页传过来的是 provider key（workbuddy / huawei / qianfan）
+    static func platform(from key: String) -> Platform {
+        switch key.lowercased() {
+        case "huawei": return .huawei
+        case "qianfan", "dumate", "baidu": return .dumate
+        default: return .workbuddy
         }
     }
 

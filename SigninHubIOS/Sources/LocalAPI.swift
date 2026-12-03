@@ -195,16 +195,24 @@ enum LocalAPI {
         ]
     }
 
+    /// 配置页（`renderProviderEditors`）读的是 `providers[key]`，没有这个键整片卡片空白，
+    /// 连同每张卡上的「登录主账号」按钮都不会渲染 —— 这是之前「没有登录按钮」的直接原因。
     static func configPayload() -> [String: Any] {
-        var platforms: [String: Any] = [:]
+        var providers: [String: Any] = [:]
         for p in Platform.allCases {
-            platforms[key(p)] = ["enabled": true, "logged_in": AppStore.shared.accounts.contains { $0.platform == p && PlatformAPI.hasCredential($0) }]
+            providers[key(p)] = [
+                "enabled": true,
+                "mode": mode(p),
+                "wb": ["variant": "cn"],
+                "huawei": [:],
+                "qianfan": [:],
+            ]
         }
         return [
+            "providers": providers,
             "server": "",
-            "platforms": platforms,
             "scheduler": ["enabled": false, "time": "", "jitter": 0],
-            "notify": ["enabled": false, "kind": ""],
+            "notify": ["enabled": false, "kind": "wecom", "webhook_url": ""],
         ]
     }
 
