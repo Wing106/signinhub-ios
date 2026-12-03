@@ -1,8 +1,9 @@
 import SwiftUI
 import WebKit
+import UIKit
 
 /// 站内网页登录：WorkBuddy 走插件 OAuth 轮询，华为码道 / 百度搭子登录完直接读 Cookie。
-final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate {
+final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
 
     let webView: WKWebView
     @Published var status = ""
@@ -22,6 +23,7 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate {
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         start()
     }
@@ -148,6 +150,48 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate {
         finished = true
         status = "已获取凭据，正在保存…"
         result = account
+    }
+
+    // MARK: - 页面导航 / 弹窗（不实现这些，登录页上的外链与微信登录会"点了没反应"）
+
+    /// target="_blank" 的链接（用户协议、第三方登录）在 WKWebView 里默认被丢弃，
+    /// 这里改成当前 WebView 内加载。
+    func webView(_ webView: WKWebView,
+                 createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            webView.load(URLRequest(url: url))
+        }
+        return nil
+    }
+
+    /// weixin://、alipays:// 这类外部 scheme：交给系统去唤起对应 App，
+    /// 不拦的话 WebView 会当加载失败处理，页面看起来像白屏。
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        let scheme = (url.scheme ?? "").lowercased()
+        let allowed = ["http", "https", "about", "file", "data", "blob"]
+        if allowed.contains(scheme) || scheme.isEmpty {
+            decisionHandler(.allow)
+            return
+        }
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        decisionHandler(.cancel)
+    }
+
+    /// 登录页偶尔用 alert 报错，不处理的话用户看不到任何提示
+    func webView(_ webView: WKWebView,
+                 runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping () -> Void) {
+        status = message.isEmpty ? "登录页提示" : message
+        completionHandler()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

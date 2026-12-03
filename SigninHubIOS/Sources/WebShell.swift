@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UIKit
 
 /// 把打包进来的 `backend/web`（安卓同款网页）用 WKWebView 加载起来。
 ///
@@ -96,7 +97,7 @@ final class ApiBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
-final class WebShell: NSObject, ObservableObject, WKNavigationDelegate {
+final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
 
     let webView: WKWebView
     @Published var failed = false
@@ -142,6 +143,7 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate {
             self.uiAction = action + "|" + arg
         }
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         webView.scrollView.bounces = false
         webView.isOpaque = false
         webView.backgroundColor = .clear
@@ -169,6 +171,35 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate {
     func reload() {
         failed = false
         load()
+    }
+
+    // 网页里的 target="_blank"（捐赠页、协议页等）改为当前 WebView 打开
+    func webView(_ webView: WKWebView,
+                 createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            webView.load(URLRequest(url: url))
+        }
+        return nil
+    }
+
+    // 非 http(s) 的 scheme 交给系统（微信、支付宝、App Store 等）
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        let scheme = (url.scheme ?? "").lowercased()
+        let allowed = ["http", "https", "about", "file", "data", "blob", "shb"]
+        if allowed.contains(scheme) || scheme.isEmpty {
+            decisionHandler(.allow)
+            return
+        }
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        decisionHandler(.cancel)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
