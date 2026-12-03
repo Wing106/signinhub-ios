@@ -46,6 +46,9 @@ jobs:
           fi
           rm -rf out && mkdir -p out/Payload
           cp -R "$APP" out/Payload/
+          # ad-hoc 签名：不是 Apple 证书，只是补上 LC_CODE_SIGNATURE，
+          # 让巨魔装的时候少一层兼容风险（TrollStore 自己也会 ldid 补签）。
+          codesign --force --deep --sign - out/Payload/SigninHubIOS.app || echo "ad-hoc 签名跳过"
           cd out
           zip -qry SigninHub-iOS-unsigned.ipa Payload
           ls -lh SigninHub-iOS-unsigned.ipa
