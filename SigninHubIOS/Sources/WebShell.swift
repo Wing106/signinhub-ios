@@ -1,0 +1,250 @@
+import SwiftUI
+import WebKit
+
+/// 把打包进来的 `backend/web`（安卓同款网页）用 WKWebView 加载起来。
+///
+/// 两个关键点：
+/// 1. 用自定义 scheme `shb://local/` 提供静态资源，这样 `index.html` 里那些
+///    以 `/` 开头的绝对路径（`/static/app.js`）才能正常解析到包内文件；
+/// 2. 网页里的 `fetch('/api/...')` 被注入的脚本改写成走原生桥，
+///    由 `LocalAPI` 用 Swift 应答——等价于安卓的 WebViewAssetLoader + LocalApi。
+final class WebAssetHandler: NSObject, WKURLSchemeHandler {
+
+    private let root: URL
+
+    init(root: URL) {
+        self.root = root
+    }
+
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let url = task.request.url else { return }
+        var path = url.path
+        if path.isEmpty || path == "/" { path = "/index.html" }
+        let file = root.appendingPathComponent(String(path.dropFirst()))
+
+        if FileManager.default.fileExists(atPath: file.path) {
+            let data = (try? Data(contentsOf: file)) ?? Data()
+            let headers = [
+                "Content-Type": WebAssetHandler.mime(file.pathExtension),
+                "Content-Length": "\(data.count)",
+                "Access-Control-Allow-Origin": "*",
+                "Cache-Control": "no-cache",
+            ]
+            if let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) {
+                task.didReceive(resp)
+                task.didReceive(data)
+                task.didFinish()
+                return
+            }
+        }
+
+        let body = Data("not found: \(path)".utf8)
+        if let resp = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1",
+                                      headerFields: ["Content-Type": "text/plain; charset=utf-8"]) {
+            task.didReceive(resp)
+            task.didReceive(body)
+            task.didFinish()
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+
+    static func mime(_ ext: String) -> String {
+        switch ext.lowercased() {
+        case "html", "htm": return "text/html; charset=utf-8"
+        case "js", "mjs": return "application/javascript; charset=utf-8"
+        case "css": return "text/css; charset=utf-8"
+        case "json", "webmanifest": return "application/json; charset=utf-8"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "svg": return "image/svg+xml"
+        case "ico": return "image/x-icon"
+        case "woff", "woff2": return "font/woff2"
+        default: return "application/octet-stream"
+        }
+    }
+}
+
+/// `fetch('/api/...')` → 原生 → `window.__shbReply(id, status, body)`
+final class ApiBridge: NSObject, WKScriptMessageHandler {
+
+    weak var webView: WKWebView?
+    var onUIAction: ((String, String) -> Void)?
+
+    func userContentController(_ userContentController: WKUserContentController,
+                              didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+
+        if let ui = body["ui"] as? String {
+            let arg = body["arg"] as? String ?? ""
+            DispatchQueue.main.async {
+                self.onUIAction?(ui, arg)
+            }
+            return
+        }
+
+        let id = (body["id"] as? String ?? "").replacingOccurrences(of: "'", with: "")
+        let path = body["path"] as? String ?? ""
+        let method = (body["method"] as? String ?? "GET").uppercased()
+        let payload = body["body"] as? String ?? ""
+
+        Task { @MainActor in
+            let (status, text) = await LocalAPI.handle(path: path, method: method, body: payload)
+            let js = "window.__shbReply && window.__shbReply('\(id)', \(status), \(text));"
+            self.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+}
+
+final class WebShell: NSObject, ObservableObject, WKNavigationDelegate {
+
+    let webView: WKWebView
+    @Published var failed = false
+    @Published var ready = false
+    @Published var uiAction: String?
+    var pendingUIAction: ((String, String) -> Void)?
+    private var started = false
+
+    private let bridge = ApiBridge()
+    private var assetHandler: WebAssetHandler?
+
+    override init() {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+
+        let content = WKUserContentController()
+        content.addUserScript(WKUserScript(source: WebShell.fetchShim,
+                                           injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: false))
+        config.userContentController = content
+
+        // 必须在创建 WKWebView 之前注册 scheme handler
+        if let root = Bundle.main.url(forResource: "web", withExtension: nil) {
+            let handler = WebAssetHandler(root: root)
+            config.setURLSchemeHandler(handler, forURLScheme: "shb")
+            self.assetHandler = handler
+        } else {
+            NSLog("[shb] 没找到打包的 web 资源")
+        }
+
+        self.webView = WKWebView(frame: .zero, configuration: config)
+        super.init()
+
+        content.add(bridge, name: "shb")
+        bridge.webView = webView
+        bridge.onUIAction = { [weak self] action, arg in
+            guard let self = self else { return }
+            if action == "run" {
+                Task { @MainActor in await AppStore.shared.checkinAll() }
+                return
+            }
+            self.uiAction = action + "|" + arg
+        }
+        webView.navigationDelegate = self
+        webView.scrollView.bounces = false
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+    }
+
+    func startOnce() {
+        if started { return }
+        started = true
+        load()
+    }
+
+    func load() {
+        guard assetHandler != nil else {
+            failed = true
+            return
+        }
+        guard let url = URL(string: "shb://local/index.html") else {
+            failed = true
+            return
+        }
+        webView.load(URLRequest(url: url))
+    }
+
+    func reload() {
+        failed = false
+        load()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        ready = true
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        NSLog("[shb] 加载失败: \(error.localizedDescription)")
+        failed = true
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        NSLog("[shb] 预加载失败: \(error.localizedDescription)")
+        failed = true
+    }
+
+    private static let fetchShim = """
+    (function () {
+      if (window.__shbInstalled) { return; }
+      window.__shbInstalled = true;
+      var pending = {};
+      window.__shbReply = function (id, status, body) {
+        var p = pending[id];
+        if (!p) { return; }
+        delete pending[id];
+        try {
+          p.resolve(new Response(body == null ? '{}' : body, {
+            status: status || 200,
+            headers: { 'Content-Type': 'application/json' }
+          }));
+        } catch (e) {
+          try { p.resolve(new Response('{}', { status: 200 })); } catch (e2) { p.reject(e2); }
+        }
+      };
+      window.SignHubApi = {
+        insets: function () { return { top: 0, bottom: 0, left: 0, right: 0 }; },
+        sysDark: function () { return false; },
+        setSystemBars: function () {},
+        openLogin: function (p) { post('login', p); },
+        openAccounts: function () { post('accounts', ''); },
+        openMultiAccounts: function (p) { post('accounts', p); },
+        runAutoNow: function () { post('run', ''); },
+        resetCreds: function (k) { post('reset', k); }
+      };
+      function post(ui, arg) {
+        try { window.webkit.messageHandlers.shb.postMessage({ ui: ui, arg: String(arg || '') }); } catch (e) {}
+      }
+      var origFetch = window.fetch;
+      window.fetch = function (input, init) {
+        var url = (typeof input === 'string') ? input : ((input && input.url) || '');
+        var idx = url.indexOf('/api/');
+        if (idx < 0) { return origFetch.apply(window, arguments); }
+        var method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        var bodyText = (init && init.body) ? String(init.body) : '';
+        var path = url.slice(idx);
+        return new Promise(function (resolve, reject) {
+          var id = 'r' + Date.now() + Math.random().toString(36).slice(2);
+          pending[id] = { resolve: resolve, reject: reject };
+          try {
+            window.webkit.messageHandlers.shb.postMessage({ id: id, path: path, method: method, body: bodyText });
+          } catch (e) {
+            delete pending[id];
+            reject(e);
+          }
+        });
+      };
+    })();
+    """
+}
+
+struct WebShellContainer: UIViewRepresentable {
+    let shell: WebShell
+
+    func makeUIView(context: Context) -> WKWebView {
+        shell.webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}

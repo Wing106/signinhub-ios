@@ -112,6 +112,27 @@ WorkBuddy 账号卡片上有「成长」按钮，进去是成长中心：
 
 ---
 
+## 界面：直接复用安卓同款网页
+
+App 的首页现在就是 `backend/web` 那套网页（原封不动打包进 `SigninHubIOS/Resources/web`），
+用 WKWebView 加载，所以界面与安卓版一致。两个关键实现：
+
+1. **静态资源**：用自定义 scheme `shb://local/` 提供，`index.html` 里 `/static/app.js`
+   这类绝对路径才能解析到包内文件（等价安卓的 `WebViewAssetLoader`）。
+2. **接口**：注入脚本把网页里的 `fetch('/api/...')` 改写成 `webkit.messageHandlers.shb`，
+   由 Swift 的 `LocalAPI` 应答（等价安卓的 `LocalApi.kt`）。
+
+已实现的端点（其余返回「该功能在 iOS 版尚未移植」，界面显示空态）：
+
+```
+/api/ping  /api/status  /api/config  /api/checkin/all  /api/checkin/{key}
+/api/test/{key}  /api/logs  /api/stats  /api/heat  /api/auto_status
+/api/wb_accounts  /api/wb_assets  /api/reset_creds
+```
+
+网页里的「登录主账号 / 多账号管理 / 一键签到」也接了原生桥（`window.SignHubApi` 垫片），
+会唤起原生的添加账号页（含网页登录）。
+
 ## 工程结构
 
 ```

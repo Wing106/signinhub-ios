@@ -12,7 +12,9 @@ targets:
     platform: iOS
     sources:
       - path: SigninHubIOS/Sources
-      - path: SigninHubIOS/Resources
+      - path: SigninHubIOS/Resources/Assets.xcassets
+      - path: SigninHubIOS/Resources/web
+        type: folder
     info:
       path: Support/Info.plist
       properties:
