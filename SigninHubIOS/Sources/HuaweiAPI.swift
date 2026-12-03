@@ -22,6 +22,7 @@ enum HuaweiAPI {
     static let claimPath = "/v1/ops/claim"
     static let confirmPath = "/v1/ops/confirm"
     static let eventsPath = "/v1/ops/events/trigger"
+    static let tasksPath = "/v1/ops/tasks/conversation"
     static let snapStats = "/snap-manager/v1/statistics/plugin"
     static let snapOverview = "/snap-manager/v1/package/overview"
 
@@ -223,6 +224,49 @@ enum HuaweiAPI {
         var authFailed: Bool
     }
 
+    /// 任务进度：`taskMode` / `taskStatus` / `taskCurrent` / `taskThreshold` / `benefitStatus`
+    /// **不在 delivery 里**，要从 `/v1/ops/tasks/conversation` 单独取回，再按 campaignId 合并。
+    /// 不合并的话任务型活动的 `taskStatus` 恒为空，[claimed] 的任务分支永远为假。
+    static func fetchTasks(_ cookie: String) async -> [String: [String: Any]] {
+        guard hasSession(cookie) else { return [:] }
+        let r = await api(tasksPath + "?channel=WEB", cookie: cookie)
+        guard let doc = r.doc else { return [:] }
+        var list: [[String: Any]] = []
+        if let arr = doc["data"] as? [Any] {
+            list = JSONHelp.arr(arr)
+        } else if let d = JSONHelp.dict(doc["data"]) {
+            list = JSONHelp.arr(d["items"])
+        } else {
+            return [:]
+        }
+        var out: [String: [String: Any]] = [:]
+        for t in list {
+            guard let cid = t["campaignId"] else { continue }
+            out[JSONHelp.str(cid)] = t
+        }
+        return out
+    }
+
+    /// 把任务字段并进活动对象（键名与前端 `p_` 那个 computed 一致）
+    static func mergeTasks(_ items: inout [[String: Any]], _ tasks: [String: [String: Any]]) {
+        if tasks.isEmpty { return }
+        let pairs: [(String, String)] = [
+            ("current", "taskCurrent"),
+            ("threshold", "taskThreshold"),
+            ("mode", "taskMode"),
+            ("benefitStatus", "taskBenefitStatus"),
+            ("needRemindToday", "taskNeedRemindToday"),
+            ("taskStatus", "taskStatus"),
+        ]
+        for i in items.indices {
+            let key = String(JSONHelp.int(items[i]["campaignId"], -1))
+            guard let t = tasks[key] else { continue }
+            for (src, dst) in pairs where t[src] != nil {
+                items[i][dst] = t[src]
+            }
+        }
+    }
+
     static func deliveryAll(_ cookie: String) async -> Delivery {
         if !hasSession(cookie) {
             return Delivery(camp: nil, all: [], err: "缺少华为会话 Cookie（含 devclouddevuibjJ_SESSION_ID）", authFailed: true)
@@ -234,7 +278,8 @@ enum HuaweiAPI {
         if !respOk(doc) {
             return Delivery(camp: nil, all: [], err: "华为活动查询失败 \(respErr(doc))", authFailed: false)
         }
-        let items = JSONHelp.arr(JSONHelp.dict(doc["data"])?["items"])
+        var items = JSONHelp.arr(JSONHelp.dict(doc["data"])?["items"])
+        mergeTasks(&items, await fetchTasks(cookie))
         guard let camp = findDaily(items) else {
             return Delivery(camp: nil, all: items, err: "未找到每日签到活动（活动可能已下线或换轮次）", authFailed: false)
         }
@@ -288,6 +333,26 @@ enum HuaweiAPI {
         if ok { UserDefaults.standard.set(true, forKey: key) }
         return ok
     }
+
+    /// `campaign.read` 事件（对齐码道前端 RedDot 的 markRead）。
+    ///
+    /// 前端在活动列表被渲染出来时发。码道的任务型活动靠「读过」推进 `taskStatus`，
+    /// 不发的话 `taskStatus` 可能一直停在空 / IN_PROGRESS，claim 就成了空操作
+    /// （典型形态：`status=ELIGIBLE taskStatus=- claimable=true`）。
+    /// `idempotentKey` 只由 cids 决定、不含时间戳，重复发是幂等的。
+    static func triggerRead(_ cookie: String, campaignIds: [Int]) async -> Bool {
+        guard hasSession(cookie) else { return false }
+        let ids = Array(Set(campaignIds.filter { $0 >= 0 })).sorted()
+        if ids.isEmpty { return false }
+        let idList = ids.map { String($0) }.joined(separator: ",")
+        let keyPart = ids.map { String($0) }.joined(separator: "_")
+        let body = "{\"triggerEvent\":\"campaign.read\",\"readCampaignIds\":[\(idList)],"
+            + "\"idempotentKey\":\"read_\(keyPart)\",\"channel\":\"WEB\"}"
+        let r = await api(eventsPath, cookie: cookie, method: "POST", body: body)
+        return respOk(r.doc)
+    }
+
+
 
     // MARK: - 余额
 
@@ -346,6 +411,11 @@ enum HuaweiAPI {
             out.message = "每日签到活动缺少 campaignId，无法领取"
             return out
         }
+
+        // 紧接着补一次 campaign.read（对齐前端 RedDot 的 markRead）：
+        // 任务型活动靠「读过」推进 taskStatus，不发的话 claim 是空操作。
+        _ = await triggerRead(cookie, campaignIds: [cid])
+
         let amount = JSONHelp.dbl(camp["benefitAmount"]) ?? 0
         let unit = JSONHelp.str(camp["benefitUnit"], "CREDIT")
         let unitCn = unit == "CREDIT" ? "积分" : unit
