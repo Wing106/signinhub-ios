@@ -140,3 +140,18 @@ xcodebuild -project SigninHubIOS.xcodeproj -scheme SigninHubIOS \
 
 移植部分遵循上游 **CC BY-NC-SA 4.0**：署名 Ayanguser/SigninHub、禁止商用、衍生作品同协议开源。
 仅限个人自用；请勿分发售卖。上游完整许可见 `LICENSE-SigninHub.txt`。
+
+---
+
+## 备选：Codemagic 出 ipa（GitHub Actions 排队时的替代）
+
+GitHub Actions 的 macOS 运行器对新账号经常长时间排队（`queued` 不给机器），
+仓库里已经放好 `codemagic.yaml`，走 Codemagic 的免费额度（500 macOS 分钟/月）即可：
+
+1. https://codemagic.io/signup → **Sign up with GitHub**
+2. `Add application` → 选 GitHub → 选中 `Wing106/signinhub-ios`
+3. 配置来源选 **codemagic.yaml**（仓库里已有）
+4. `Start new build` → workflow 选 **iOS unsigned IPA**
+5. 构建完成后在 Artifacts 下载 `SigninHub-iOS.ipa` → 巨魔安装
+
+Codemagic 的构建环境自带 Xcode，不需要任何证书；产物与 GitHub Actions 完全等价。
