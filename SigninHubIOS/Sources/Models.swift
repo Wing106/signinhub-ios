@@ -1,15 +1,89 @@
 import Foundation
 
-/// 一个 WorkBuddy 账号。accessToken 属于敏感凭据，整份账号表用 Keychain 存盘。
-struct WbAccount: Identifiable, Codable, Equatable {
+/// 支持的平台。新增平台时在这里加一个 case，界面和分发会自动跟上。
+enum Platform: String, Codable, CaseIterable, Identifiable {
+    case workbuddy
+    case huawei
+    case dumate
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .workbuddy: return "WorkBuddy"
+        case .huawei: return "华为码道"
+        case .dumate: return "百度搭子"
+        }
+    }
+
+    /// 添加账号时给用户的提示
+    var credentialHint: String {
+        switch self {
+        case .workbuddy:
+            return "填 accessToken（必填），uid 建议填。国际版账号只有余额、没有签到活动。"
+        case .huawei:
+            return "填整串 Cookie，必须含 devclouddevuibjJ_SESSION_ID 与 devclouddevuibjtcftk。会话静置 30~60 分钟会失效，失效后重新抓一次。"
+        case .dumate:
+            return "填整串 Cookie，必须含 BDUSS 与 bce-user-info 两项，缺一个就是游客态。"
+        }
+    }
+
+    /// 凭据字段名（界面上显示）
+    var credentialFieldTitle: String {
+        switch self {
+        case .workbuddy: return "accessToken"
+        case .huawei, .dumate: return "Cookie"
+        }
+    }
+}
+
+/// 一个账号。凭据字段按平台取用，未用到的留空。
+struct Account: Identifiable, Codable, Equatable {
     var id: String = UUID().uuidString
+    var platform: Platform = .workbuddy
     var name: String = ""
+
+    // WorkBuddy
     var uid: String = ""
     var enterpriseId: String = ""
     var domain: String = ""
-    /// true = 国际版（workbuddy.ai），国际版只有余额没有签到活动
     var global: Bool = false
     var accessToken: String = ""
+
+    // 华为码道 / 百度搭子：整串 Cookie
+    var cookie: String = ""
+
+    /// 兼容老版本存档：缺字段时给默认值，不让整个账号表解码失败。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        platform = (try? c.decodeIfPresent(Platform.self, forKey: .platform)) ?? .workbuddy
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        uid = (try? c.decodeIfPresent(String.self, forKey: .uid)) ?? ""
+        enterpriseId = (try? c.decodeIfPresent(String.self, forKey: .enterpriseId)) ?? ""
+        domain = (try? c.decodeIfPresent(String.self, forKey: .domain)) ?? ""
+        global = (try? c.decodeIfPresent(Bool.self, forKey: .global)) ?? false
+        accessToken = (try? c.decodeIfPresent(String.self, forKey: .accessToken)) ?? ""
+        cookie = (try? c.decodeIfPresent(String.self, forKey: .cookie)) ?? ""
+    }
+
+    init(platform: Platform = .workbuddy,
+         name: String = "",
+         uid: String = "",
+         enterpriseId: String = "",
+         domain: String = "",
+         global: Bool = false,
+         accessToken: String = "",
+         cookie: String = "") {
+        self.platform = platform
+        self.name = name
+        self.uid = uid
+        self.enterpriseId = enterpriseId
+        self.domain = domain
+        self.global = global
+        self.accessToken = accessToken
+        self.cookie = cookie
+    }
 }
 
 struct CheckinOutcome {
@@ -26,8 +100,59 @@ struct HistoryRecord: Identifiable, Codable {
     var id: String = UUID().uuidString
     var accountId: String
     var name: String
+    var platform: String
     var status: String
     var message: String
     var gained: String
     var date: Date
+}
+
+/// JSON 取值 helper（对齐 Kotlin 的 optXxx 语义：类型不对就退回默认值）
+enum JSONHelp {
+    static func int(_ v: Any?, _ fallback: Int = 0) -> Int {
+        if let n = v as? NSNumber { return n.intValue }
+        if let s = v as? String, let i = Int(s) { return i }
+        return fallback
+    }
+
+    static func dbl(_ v: Any?) -> Double? {
+        if let n = v as? NSNumber { return n.doubleValue }
+        if let s = v as? String { return Double(s) }
+        return nil
+    }
+
+    static func bool(_ v: Any?, _ fallback: Bool = false) -> Bool {
+        if let b = v as? Bool { return b }
+        if let n = v as? NSNumber { return n.boolValue }
+        if let s = v as? String {
+            let t = s.trimmingCharacters(in: .whitespaces).lowercased()
+            if t == "true" || t == "1" { return true }
+            if t == "false" || t == "0" { return false }
+        }
+        return fallback
+    }
+
+    static func str(_ v: Any?) -> String {
+        if let s = v as? String { return s }
+        if let n = v as? NSNumber { return n.stringValue }
+        return ""
+    }
+
+    static func str(_ v: Any?, _ fallback: String) -> String {
+        let s = str(v)
+        return s.isEmpty ? fallback : s
+    }
+
+    static func dict(_ v: Any?) -> [String: Any]? {
+        v as? [String: Any]
+    }
+
+    static func arr(_ v: Any?) -> [[String: Any]] {
+        (v as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
+    }
+
+    static func fmt(_ v: Double) -> String {
+        if v == v.rounded() { return String(Int(v)) }
+        return String(format: "%.2f", v)
+    }
 }

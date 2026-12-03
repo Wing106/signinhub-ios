@@ -33,7 +33,7 @@ struct AccountListView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("还没有账号").font(.headline)
-                        Text("点右上角 + 添加 WorkBuddy 账号：粘贴 accessToken，UID 可选。添加后会自动查一次余额。")
+                        Text("点右上角 + 添加。支持 WorkBuddy、华为码道、百度搭子；后两个填整串 Cookie。")
                             .font(.footnote)
                             .foregroundColor(.secondary)
                     }
@@ -85,19 +85,25 @@ struct AccountListView: View {
 
 struct AccountRow: View {
     @ObservedObject var store: AppStore
-    let account: WbAccount
+    let account: Account
 
     private var title: String {
         if !account.name.isEmpty { return account.name }
         if !account.uid.isEmpty { return account.uid }
-        return "WorkBuddy 账号"
+        return account.platform.title
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title).font(.headline)
-                if account.global {
+                Text(account.platform.title)
+                    .font(.caption2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.15))
+                    .cornerRadius(4)
+                if account.platform == .workbuddy && account.global {
                     Text("国际版")
                         .font(.caption2)
                         .padding(.horizontal, 6)
@@ -121,7 +127,7 @@ struct AccountRow: View {
 
             HStack(spacing: 12) {
                 if let value = store.balances[account.id] {
-                    Text("余额 \(WorkBuddyAPI.fmt(value))")
+                    Text("余额 \(JSONHelp.fmt(value))")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                 }
@@ -153,45 +159,77 @@ struct AddAccountView: View {
     @ObservedObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
+    @State private var platform: Platform = .workbuddy
     @State private var name = ""
     @State private var token = ""
     @State private var uid = ""
     @State private var enterpriseId = ""
     @State private var domain = ""
     @State private var global = false
+    @State private var cookie = ""
 
     private var trimmedToken: String {
         token.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var trimmedCookie: String {
+        cookie.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSave: Bool {
+        platform == .workbuddy ? !trimmedToken.isEmpty : !trimmedCookie.isEmpty
+    }
+
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("账号")) {
+                Section(header: Text("平台")) {
+                    Picker("平台", selection: $platform) {
+                        ForEach(Platform.allCases) { p in
+                            Text(p.title).tag(p)
+                        }
+                    }
+                    .pickerStyle(.menu)
                     TextField("备注名（可空）", text: $name)
-                    TextField("UID（可空，建议填）", text: $uid)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                    Toggle("国际版（workbuddy.ai）", isOn: $global)
                 }
 
-                Section(header: Text("凭据")) {
-                    TextField("accessToken", text: $token)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                }
+                if platform == .workbuddy {
+                    Section(header: Text("账号")) {
+                        TextField("UID（可空，建议填）", text: $uid)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                        Toggle("国际版（workbuddy.ai）", isOn: $global)
+                    }
 
-                Section(header: Text("高级（一般留空）")) {
-                    TextField("enterpriseId", text: $enterpriseId)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                    TextField("domain", text: $domain)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
+                    Section(header: Text("凭据")) {
+                        TextField("accessToken", text: $token)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                    }
+
+                    Section(header: Text("高级（一般留空）")) {
+                        TextField("enterpriseId", text: $enterpriseId)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                        TextField("domain", text: $domain)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                    }
+                } else {
+                    Section(header: Text(platform.credentialFieldTitle)) {
+                        TextEditor(text: $cookie)
+                            .frame(minHeight: 110)
+                            .font(.system(.footnote, design: .monospaced))
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                    }
                 }
 
                 Section {
-                    Text("token 只存本机 Keychain，不上传任何服务器。国际版账号没有签到活动，只能查余额。")
+                    Text(platform.credentialHint)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                    Text("凭据只存本机 Keychain，不上传任何服务器。")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
@@ -203,18 +241,20 @@ struct AddAccountView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        let account = WbAccount(
+                        let account = Account(
+                            platform: platform,
                             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                             uid: uid.trimmingCharacters(in: .whitespacesAndNewlines),
                             enterpriseId: enterpriseId.trimmingCharacters(in: .whitespacesAndNewlines),
                             domain: domain.trimmingCharacters(in: .whitespacesAndNewlines),
                             global: global,
-                            accessToken: trimmedToken
+                            accessToken: trimmedToken,
+                            cookie: trimmedCookie
                         )
                         store.add(account)
                         dismiss()
                     }
-                    .disabled(trimmedToken.isEmpty)
+                    .disabled(!canSave)
                 }
             }
         }
@@ -230,7 +270,12 @@ struct HistoryView: View {
         List(store.history) { record in
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(record.name).font(.subheadline).bold()
+                    HStack(spacing: 6) {
+                        Text(record.name).font(.subheadline).bold()
+                        Text(record.platform)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
                     Text(record.message)
                         .font(.footnote)
                         .foregroundColor(.secondary)
@@ -280,13 +325,22 @@ struct AboutView: View {
     var body: some View {
         List {
             Section(header: Text("这是什么")) {
-                Text("WorkBuddy 签到工具（非官方 iOS 版）。通过官方活动接口查询余额、执行每日签到。")
+                Text("签到工具（非官方 iOS 版）。目前支持 WorkBuddy、华为码道、百度搭子。")
                     .font(.footnote)
+            }
+
+            Section(header: Text("各平台要填什么")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("· WorkBuddy：accessToken（+ 可选 uid / enterpriseId / domain）")
+                    Text("· 华为码道：整串 Cookie，需含 devclouddevuibjJ_SESSION_ID 与 devclouddevuibjtcftk；会话静置 30~60 分钟失效")
+                    Text("· 百度搭子：整串 Cookie，需含 BDUSS 与 bce-user-info")
+                }
+                .font(.footnote)
             }
 
             Section(header: Text("与安卓版的差异")) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("· 目前只移植了 WorkBuddy 一个平台")
+                    Text("· 平台覆盖：WorkBuddy / 华为码道 / 百度搭子（其余平台未移植）")
                     Text("· iOS 不允许后台精确定时，自动签到只能在打开 App 或系统给机会时补签")
                     Text("· 没有应用内 OTA：更新请重新安装 ipa")
                 }
@@ -302,7 +356,7 @@ struct AboutView: View {
             }
 
             Section(header: Text("隐私")) {
-                Text("签到请求由本机直连官方接口，token 存 Keychain，不上传第三方。")
+                Text("签到请求由本机直连官方接口，凭据存 Keychain，不上传第三方。")
                     .font(.footnote)
             }
         }

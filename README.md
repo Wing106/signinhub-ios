@@ -13,9 +13,9 @@ WorkBuddy 签到工具的 iOS 版本，源码骨架与签到逻辑移植自
    用 **GitHub Actions 的 macOS 机器编译**，几分钟后下载真正的 ipa。
 2. **巨魔只解决签名，不解决编译。** TrollStore 绕过的是 Apple 的签名校验（装完永久有效、不需要证书），
    但 app 本身仍然必须是被 iOS SDK 编译出来的二进制。
-3. **这是第一版，只移植了 WorkBuddy 一个平台。** 上游 Android 版有 2 万行 Kotlin（9 个平台 + 任务中心 + OTA），
-   一次性全量移植不现实。当前可用：多账号管理、余额查询、每日签到、签到记录、失败原因。
-   其余平台需要按同样的方式逐个补（见文末）。
+3. **当前移植了 3 个平台：WorkBuddy、华为码道、百度搭子。** 上游 Android 版有 2 万行 Kotlin
+   （9 个平台 + 任务中心 + OTA），一次性全量移植不现实。已有的能力：多账号管理、余额查询、
+   每日签到、签到记录、失败原因。其余平台按同样的方式逐个补（见文末）。
 
 ---
 
@@ -55,6 +55,18 @@ git push -u origin main
 > `com.apple.tcc` 漏洞对应的系统版本。安装包最低支持 **iOS 15.0**。
 
 ---
+
+## 支持的平台与凭据
+
+| 平台 | 要填什么 | 校验点 |
+|---|---|---|
+| WorkBuddy | `accessToken` + 可选 `uid` / `enterpriseId` / `domain` | token 是 JWT，国际版只能读余额 |
+| 华为码道 | 整串 Cookie | 必须含 `devclouddevuibjJ_SESSION_ID` 与 `devclouddevuibjtcftk`；会话静置 30~60 分钟失效，失效后重新抓 |
+| 百度搭子 | 整串 Cookie | 必须含 `BDUSS` 与 `bce-user-info`，缺一个是游客态 |
+
+华为码道是三步协议（`delivery` → `claim` → `confirm`），confirm 之后还会回读活动状态，
+状态没翻转就不算成功——所以偶发「已领取但回读没翻」时，隔一两分钟再点一次即可。
+百度搭子先查 `loginBonusInfo` 再决定要不要发 `loginBonus`，已领过就不会重复写请求。
 
 ## 用法
 
@@ -112,7 +124,7 @@ xcodebuild -project SigninHubIOS.xcodeproj -scheme SigninHubIOS \
 | 精确定时自动签到 | 精确闹钟 + 前台服务 | 只能 BGAppRefresh，时间由系统决定 | iOS 不给后台精确闹钟 |
 | 息屏后台保活 | 看门狗 + 保活 | 做不到 | iOS 会杀后台进程 |
 | 应用内 OTA 更新 | 五道校验后直接装 | 无 | iOS 不允许 app 自己装 ipa |
-| 平台数量 | 9 家 | 1 家（WorkBuddy） | 逐个移植中 |
+| 平台数量 | 9 家 | 3 家（WorkBuddy / 华为码道 / 百度搭子） | 其余逐个移植 |
 
 后台补签的实际表现：**打开 App 时自动补签今天没签的账号**（这条 100% 有效）；
 系统偶尔给后台机会时会再补一次，但不要指望准点。

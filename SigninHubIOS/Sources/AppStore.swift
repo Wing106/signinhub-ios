@@ -7,7 +7,7 @@ final class AppStore: ObservableObject, @unchecked Sendable {
 
     static let shared = AppStore()
 
-    @Published private(set) var accounts: [WbAccount] = []
+    @Published private(set) var accounts: [Account] = []
     @Published private(set) var history: [HistoryRecord] = []
     @Published private(set) var running: Set<String> = []
     @Published private(set) var messages: [String: String] = [:]
@@ -27,7 +27,7 @@ final class AppStore: ObservableObject, @unchecked Sendable {
 
     func load() {
         if let data = KeychainStore.get(accountsKey),
-           let list = try? JSONDecoder().decode([WbAccount].self, from: data) {
+           let list = try? JSONDecoder().decode([Account].self, from: data) {
             accounts = list
         }
         if let data = UserDefaults.standard.data(forKey: historyKey),
@@ -57,12 +57,12 @@ final class AppStore: ObservableObject, @unchecked Sendable {
 
     // MARK: - 账号增删改
 
-    func add(_ account: WbAccount) {
+    func add(_ account: Account) {
         accounts.append(account)
         saveAccounts()
     }
 
-    func update(_ account: WbAccount) {
+    func update(_ account: Account) {
         guard let idx = accounts.firstIndex(where: { $0.id == account.id }) else { return }
         accounts[idx] = account
         saveAccounts()
@@ -78,7 +78,7 @@ final class AppStore: ObservableObject, @unchecked Sendable {
 
     // MARK: - 签到
 
-    func checkin(_ account: WbAccount) async {
+    func checkin(_ account: Account) async {
         let alreadyRunning = await MainActor.run { () -> Bool in
             if running.contains(account.id) { return true }
             running.insert(account.id)
@@ -87,8 +87,8 @@ final class AppStore: ObservableObject, @unchecked Sendable {
         }
         if alreadyRunning { return }
 
-        let outcome = await WorkBuddyAPI.checkin(account)
-        let displayName = account.name.isEmpty ? (account.uid.isEmpty ? "WorkBuddy 账号" : account.uid) : account.name
+        let outcome = await PlatformAPI.checkin(account)
+        let displayName = account.name.isEmpty ? account.platform.title : account.name
 
         await MainActor.run {
             running.remove(account.id)
@@ -99,6 +99,7 @@ final class AppStore: ObservableObject, @unchecked Sendable {
             let record = HistoryRecord(
                 accountId: account.id,
                 name: displayName,
+                platform: account.platform.title,
                 status: outcome.status,
                 message: outcome.message,
                 gained: outcome.gained,
@@ -112,7 +113,7 @@ final class AppStore: ObservableObject, @unchecked Sendable {
     }
 
     func checkinAll() async {
-        let list = accounts
+        let list = accounts.filter { PlatformAPI.hasCredential($0) }
         for account in list {
             if Task.isCancelled { return }
             await checkin(account)
@@ -122,7 +123,7 @@ final class AppStore: ObservableObject, @unchecked Sendable {
     func refreshBalances() async {
         for account in accounts {
             if Task.isCancelled { return }
-            let value = await WorkBuddyAPI.balance(account)
+            let value = await PlatformAPI.balance(account)
             if value >= 0 {
                 await MainActor.run { balances[account.id] = value }
             }

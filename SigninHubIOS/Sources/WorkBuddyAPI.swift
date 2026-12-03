@@ -20,14 +20,14 @@ enum WorkBuddyAPI {
 
     // MARK: - 基础
 
-    static func base(_ a: WbAccount) -> String {
+    static func base(_ a: Account) -> String {
         if a.global { return aiBilling }
         let d = a.domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if d == "workbuddy.cn" || d == "www.workbuddy.cn" { return cnWeb }
         return cnBilling
     }
 
-    static func headers(_ a: WbAccount, ua: String) -> [String: String] {
+    static func headers(_ a: Account, ua: String) -> [String: String] {
         let root = base(a)
         var h: [String: String] = [
             "Accept": "application/json, text/plain, */*",
@@ -105,7 +105,7 @@ enum WorkBuddyAPI {
     // MARK: - 余额
 
     /// 当前持有可用积分；查询失败返回 -1（调用方保持原值，绝不臆测成 0）。
-    static func balance(_ a: WbAccount) async -> Double {
+    static func balance(_ a: Account) async -> Double {
         let (code, obj) = await post(base(a) + "/v2/billing/meter/get-user-resource",
                                      headers: headers(a, ua: assetUA))
         guard code == 200 else { return -1 }
@@ -136,7 +136,7 @@ enum WorkBuddyAPI {
         global ? "国际版账号没有签到活动（只能读余额）" : "该账号当前没有可领取的签到活动"
     }
 
-    static func checkin(_ a: WbAccount) async -> CheckinOutcome {
+    static func checkin(_ a: Account) async -> CheckinOutcome {
         var out = CheckinOutcome()
         let token = a.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
         if token.isEmpty {
