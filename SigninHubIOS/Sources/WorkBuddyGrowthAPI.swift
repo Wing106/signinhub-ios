@@ -202,6 +202,85 @@ enum WorkBuddyGrowthAPI {
         return (okCount, detail)
     }
 
+    // MARK: - 补登卡
+
+    struct MakeupInfo {
+        var cards: Int = 0
+        var gaps: [String] = []
+    }
+
+    static func dayFormatter() -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }
+
+    static func parseDay(_ text: String) -> Date? {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        if t.isEmpty { return nil }
+        return dayFormatter().date(from: t)
+    }
+
+    static func todayString() -> String { dayFormatter().string(from: Date()) }
+
+    /// 补登卡余额 + 本月真正断登且未补的日期。
+    ///
+    /// 断点**必须从 `/heatmap` 的 `score == 0` 反推**：`/streak` 的 `makeup_dates` 是
+    /// 「已经补过的记录」，不是断点本身。起始日取三者最晚：本月一号、活动上线日、2026-06-17。
+    static func makeupInfo(_ a: Account) async -> MakeupInfo? {
+        let (c1, st) = await call(a, path: growth + "/streak")
+        guard c1 == 200 else { return nil }
+        let d = JSONHelp.dict(st["data"]) ?? [:]
+        var info = MakeupInfo()
+        info.cards = JSONHelp.int(JSONHelp.dict(d["makeup_cards"])?["balance"], 0)
+        let launch = JSONHelp.str(d["launch_date"])
+
+        var madeUp = Set<String>()
+        if let arr = JSONHelp.dict(d["streak"])?["makeup_dates"] as? [Any] {
+            for v in arr where (v as? String) != nil {
+                madeUp.insert(v as! String)
+            }
+        }
+
+        let (c2, hm) = await call(a, path: growth + "/heatmap")
+        guard c2 == 200 else { return info }
+        let hd = JSONHelp.dict(hm["data"]) ?? [:]
+        let todayStr = JSONHelp.str(JSONHelp.dict(hd["today"])?["date"])
+        guard let today = parseDay(todayStr.isEmpty ? todayString() : todayStr) else { return info }
+
+        let cal = Calendar(identifier: .gregorian)
+        var start = cal.date(from: cal.dateComponents([.year, .month], from: today)) ?? today
+        if let l = parseDay(launch), l > start { start = l }
+        if let floor = parseDay("2026-06-17"), floor > start { start = floor }
+
+        var gaps: [String] = []
+        for cell in JSONHelp.arr(hd["cells"]) {
+            let dateStr = JSONHelp.str(cell["date"])
+            guard let day = parseDay(dateStr) else { continue }
+            let score = JSONHelp.dbl(cell["score"]) ?? -1
+            if score != 0 { continue }
+            if day < start || day >= today { continue }
+            if madeUp.contains(dateStr) { continue }
+            gaps.append(dateStr)
+        }
+        info.gaps = gaps.sorted(by: >)
+        return info
+    }
+
+    /// 用一张补登卡补某一天。上游对「不需要补」返回 400 + `no makeup needed`。
+    static func useMakeup(_ a: Account, date: String) async -> (ok: Bool, msg: String) {
+        let body = "{\"target_date\":\"\(date)\"}"
+        let (code, obj) = await call(a, path: growth + "/makeup-cards/use", method: "POST", body: body)
+        if code == 200 { return (true, "补登 \(date) 成功") }
+        let msg = JSONHelp.str(obj["msg"], JSONHelp.str(obj["message"], ""))
+        if code == 400 && msg.lowercased().contains("no makeup needed") {
+            return (true, "\(date) 已活跃/已补登")
+        }
+        return (false, "补登 \(date) 失败" + (msg.isEmpty ? "" : "：\(String(msg.prefix(80)))"))
+    }
+
     // MARK: - 抽奖 / 连登
 
     /// 剩余抽奖次数（靠连登兑换获得）

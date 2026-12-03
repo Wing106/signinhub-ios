@@ -483,7 +483,27 @@ enum LocalAPI {
             "hint": quota.affordable > 0 ? "可开 \(quota.affordable) 次" : "能量不足",
         ])
 
-        // 5) 旅行
+        // 5) 补登卡补断登
+        let makeup = await WorkBuddyGrowthAPI.makeupInfo(account)
+        let cards = makeup?.cards ?? 0
+        let gaps = makeup?.gaps ?? []
+        let makeupReady = cards > 0 && !gaps.isEmpty
+        if makeupReady { completed += 1 }
+        rows.append([
+            "code": "makeup",
+            "title": "补登卡补断登" + (cards > 0 ? "（\(cards) 张）" : ""),
+            "status": makeupReady ? "completed" : "claimed",
+            "current": 0,
+            "target": 0,
+            "reward": 0,
+            "can_claim": makeupReady,
+            "not_auto": false,
+            "hint": gaps.isEmpty
+                ? "本月无断登"
+                : "待补 \(gaps.count) 天：\(gaps.prefix(3).joined(separator: "、"))",
+        ])
+
+        // 6) 旅行
         let travelIdle = travel.state.lowercased() == "idle"
         let travelReady = !travel.state.isEmpty && !travelIdle
         if travelReady { completed += 1 }
@@ -516,6 +536,15 @@ enum LocalAPI {
         }
         var parts: [String] = []
 
+        func doMakeup() async {
+            // 一次只补一天（对齐上游 MAKEUP_MAX_PER_RUN = 1），避免一口气把卡刷光
+            guard let info = await WorkBuddyGrowthAPI.makeupInfo(account),
+                  info.cards > 0,
+                  let first = info.gaps.first else { return }
+            let r = await WorkBuddyGrowthAPI.useMakeup(account, date: first)
+            parts.append(r.msg)
+        }
+
         func doRedeem() async {
             guard let info = await WorkBuddyGrowthAPI.streakInfo(account) else { return }
             for tier in tiers where info.days >= tier.need && info.tierStatus[tier.key] != "claimed" {
@@ -530,6 +559,7 @@ enum LocalAPI {
             let t = await WorkBuddyGrowthAPI.claimAllTasks(account)
             if t.claimed > 0 { parts.append(t.detail) }
             await doRedeem()
+            await doMakeup()
             let travel = await WorkBuddyGrowthAPI.travelStatus(account)
             if !travel.state.isEmpty, travel.state.lowercased() != "idle" {
                 let r = await WorkBuddyGrowthAPI.claimTravel(account)
@@ -537,8 +567,9 @@ enum LocalAPI {
             }
 
         case "/api/growth/daily/run", "/api/growth/room":
-            // 一键做完：兑换 → 抽奖 → 开盒 → 旅行 → 任务
+            // 一键做完：兑换 → 补登 → 抽奖 → 开盒 → 旅行 → 任务
             await doRedeem()
+            await doMakeup()
 
             var drew = 0
             var chances = await WorkBuddyGrowthAPI.lotteryChances(account)

@@ -49,6 +49,8 @@ struct Account: Identifiable, Codable, Equatable {
     var domain: String = ""
     var global: Bool = false
     var accessToken: String = ""
+    /// WorkBuddy 的续期凭据（插件 OAuth 登录时一起下发）
+    var refreshToken: String = ""
 
     // 华为码道 / 百度搭子：整串 Cookie
     var cookie: String = ""
@@ -64,6 +66,7 @@ struct Account: Identifiable, Codable, Equatable {
         domain = (try? c.decodeIfPresent(String.self, forKey: .domain)) ?? ""
         global = (try? c.decodeIfPresent(Bool.self, forKey: .global)) ?? false
         accessToken = (try? c.decodeIfPresent(String.self, forKey: .accessToken)) ?? ""
+        refreshToken = (try? c.decodeIfPresent(String.self, forKey: .refreshToken)) ?? ""
         cookie = (try? c.decodeIfPresent(String.self, forKey: .cookie)) ?? ""
     }
 
@@ -74,6 +77,7 @@ struct Account: Identifiable, Codable, Equatable {
          domain: String = "",
          global: Bool = false,
          accessToken: String = "",
+         refreshToken: String = "",
          cookie: String = "") {
         self.platform = platform
         self.name = name
@@ -82,6 +86,7 @@ struct Account: Identifiable, Codable, Equatable {
         self.domain = domain
         self.global = global
         self.accessToken = accessToken
+        self.refreshToken = refreshToken
         self.cookie = cookie
     }
 }

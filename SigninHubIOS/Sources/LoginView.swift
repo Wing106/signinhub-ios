@@ -79,7 +79,8 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate {
                             enterpriseId: prof.enterpriseId,
                             domain: token.domain,
                             global: self.global,
-                            accessToken: token.accessToken
+                            accessToken: token.accessToken,
+                            refreshToken: token.refreshToken
                         ))
                     }
                     return

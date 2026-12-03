@@ -130,6 +130,55 @@ enum WorkBuddyAPI {
         return (total * 100).rounded() / 100
     }
 
+    // MARK: - 续期
+
+    /// 用 refreshToken 换新的 accessToken（移植自 `AuthHelpers.refresh`）。
+    ///
+    /// 注意头组：`X-Refresh-Token` 传续期票据，`X-Auth-Refresh-Source: workbuddy` 少一个都会被拒。
+    /// 国内版的 host 是 copilot.tencent.com（不是 codebuddy.cn），Origin/Referer 才用 codebuddy.cn。
+    static func refreshAccessToken(_ refreshToken: String, global: Bool) async -> (accessToken: String, refreshToken: String)? {
+        let token = refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if token.isEmpty { return nil }
+        let base = global ? "https://www.workbuddy.ai" : "https://copilot.tencent.com"
+        let ref = global ? "https://www.workbuddy.ai" : "https://www.codebuddy.cn"
+        guard let url = URL(string: base + "/v2/plugin/auth/token/refresh") else { return nil }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.httpBody = "{}".data(using: .utf8)
+        let headers: [String: String] = [
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            "Origin": ref,
+            "Referer": ref + "/",
+            "User-Agent": "CLI/2.63.2 CodeBuddy/2.63.2",
+            "X-Refresh-Token": token,
+            "X-Auth-Refresh-Source": "workbuddy",
+        ]
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            guard let raw = try? JSONSerialization.jsonObject(with: data),
+                  let env = raw as? [String: Any] else { return nil }
+            // 兼容两种信封：{code:0,data:{...}} 或直接 {...}
+            if env["code"] != nil && JSONHelp.int(env["code"], 0) != 0 { return nil }
+            let d = JSONHelp.dict(env["data"]) ?? env
+            var at = JSONHelp.str(d["accessToken"])
+            if at.isEmpty { at = JSONHelp.str(d["access_token"]) }
+            if at.isEmpty { return nil }
+            var rt = JSONHelp.str(d["refreshToken"])
+            if rt.isEmpty { rt = JSONHelp.str(d["refresh_token"]) }
+            if rt.isEmpty { rt = token }
+            return (at, rt)
+        } catch {
+            return nil
+        }
+    }
+
     // MARK: - 签到
 
     static func noActivityText(_ global: Bool) -> String {

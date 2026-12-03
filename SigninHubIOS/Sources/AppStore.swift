@@ -92,7 +92,21 @@ final class AppStore: ObservableObject, @unchecked Sendable {
         }
         if alreadyRunning { return }
 
-        let outcome = await PlatformAPI.checkin(account)
+        var acc = account
+        var outcome = await PlatformAPI.checkin(acc)
+
+        // 凭据被拒且手里有续期票据 → 换一次 token 重试（对齐安卓 AuthHelpers.runCheckin）
+        if acc.platform == .workbuddy,
+           outcome.status == "fail",
+           outcome.message.contains("凭据被拒绝"),
+           !acc.refreshToken.isEmpty,
+           let fresh = await WorkBuddyAPI.refreshAccessToken(acc.refreshToken, global: acc.global) {
+            acc.accessToken = fresh.accessToken
+            acc.refreshToken = fresh.refreshToken
+            await MainActor.run { self.update(acc) }
+            outcome = await PlatformAPI.checkin(acc)
+        }
+
         let displayName = account.name.isEmpty ? account.platform.title : account.name
 
         await MainActor.run {
