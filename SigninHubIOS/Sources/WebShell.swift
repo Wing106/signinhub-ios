@@ -120,17 +120,21 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                                            forMainFrameOnly: false))
         config.userContentController = content
 
-        // 必须在创建 WKWebView 之前注册 scheme handler
+        // 必须在创建 WKWebView 之前注册 scheme handler；
+        // 注意这里用局部变量，super.init() 之前不能碰 self 的属性
+        var registered: WebAssetHandler?
         if let root = Bundle.main.url(forResource: "web", withExtension: nil) {
             let handler = WebAssetHandler(root: root)
             config.setURLSchemeHandler(handler, forURLScheme: "shb")
-            self.assetHandler = handler
+            registered = handler
         } else {
             NSLog("[shb] 没找到打包的 web 资源")
         }
 
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
+
+        self.assetHandler = registered
 
         content.add(bridge, name: "shb")
         bridge.webView = webView

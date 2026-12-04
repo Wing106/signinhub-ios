@@ -173,7 +173,9 @@ struct AddAccountView: View {
     @Environment(\.dismiss) private var dismiss
 
     init(store: AppStore, preset: Platform = .workbuddy) {
-        self.store = store
+        // @ObservedObject 必须走包装器初始化，直接 self.store = store 会报
+        // "self used before all stored properties are initialized"
+        _store = ObservedObject(wrappedValue: store)
         self.preset = preset
         _platform = State(initialValue: preset)
     }
