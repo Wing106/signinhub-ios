@@ -44,6 +44,9 @@ enum LocalAPI {
             // 配置页整片卡片（包括绿色「登录主账号」按钮）就不渲染了。
             var cfg = configPayload()
             cfg["ok"] = true
+            // 双保险：网页读根层 providers，但老版本/其它分支可能读 config.providers，
+            // 两种结构都给，省得再因为层级不同而「接口没有返回 providers」。
+            cfg["config"] = cfg
             return json(cfg)
 
         case ("POST", "/api/config"):
