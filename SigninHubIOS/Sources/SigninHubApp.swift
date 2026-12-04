@@ -14,7 +14,26 @@ struct SigninHubApp: App {
                 if shell.failed {
                     nativeFallback
                 } else {
-                    WebShellContainer(shell: shell)
+                    ZStack(alignment: .bottomTrailing) {
+                        WebShellContainer(shell: shell)
+
+                        // 保底入口：网页那边要是没渲染出登录按钮（配置页接口异常等），
+                        // 这个原生悬浮按钮始终能进登录页。
+                        Button {
+                            pendingPlatform = .workbuddy
+                            showAddAccount = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 46, height: 46)
+                                .background(Color.accentColor)
+                                .clipShape(Circle())
+                                .shadow(color: .black.opacity(0.25), radius: 6, x: 0, y: 3)
+                        }
+                        .padding(.trailing, 18)
+                        .padding(.bottom, 92)
+                    }
                 }
             }
             .sheet(isPresented: $showAddAccount, onDismiss: {
