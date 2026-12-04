@@ -177,6 +177,13 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         load()
     }
 
+    /// 保存账号后强制刷新：reload() 之外再补一次 JS 侧的 location.reload()，
+    /// 因为自定义 scheme 下有时 reload() 不重建 DOM，页面停在旧数据上。
+    func reloadWeb() {
+        webView.reload()
+        webView.evaluateJavaScript("try{location.reload()}catch(e){}", completionHandler: nil)
+    }
+
     // 网页里的 target="_blank"（捐赠页、协议页等）改为当前 WebView 打开
     func webView(_ webView: WKWebView,
                  createWebViewWith configuration: WKWebViewConfiguration,

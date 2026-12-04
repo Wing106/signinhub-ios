@@ -170,13 +170,16 @@ struct AccountRow: View {
 struct AddAccountView: View {
     @ObservedObject var store: AppStore
     var preset: Platform = .workbuddy
+    /// 保存成功后回调（App 用它弹原生确认 + 刷新网页）
+    var onSaved: ((Account) -> Void)?
     @Environment(\.dismiss) private var dismiss
 
-    init(store: AppStore, preset: Platform = .workbuddy) {
+    init(store: AppStore, preset: Platform = .workbuddy, onSaved: ((Account) -> Void)? = nil) {
         // @ObservedObject 必须走包装器初始化，直接 self.store = store 会报
         // "self used before all stored properties are initialized"
         _store = ObservedObject(wrappedValue: store)
         self.preset = preset
+        self.onSaved = onSaved
         _platform = State(initialValue: preset)
     }
 
@@ -298,6 +301,7 @@ struct AddAccountView: View {
                             cookie: trimmedCookie
                         )
                         store.add(account)
+                        onSaved?(account)
                         dismiss()
                     }
                     .disabled(!canSave)
@@ -310,6 +314,7 @@ struct AddAccountView: View {
                     name: name.trimmingCharacters(in: .whitespacesAndNewlines)
                 ) { account in
                     store.add(account)
+                    onSaved?(account)
                     dismiss()
                 }
             }

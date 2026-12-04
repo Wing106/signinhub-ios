@@ -8,6 +8,7 @@ struct SigninHubApp: App {
     @State private var showAddAccount = false
     @State private var pendingPlatform: Platform = .workbuddy
     @Environment(\.scenePhase) private var scenePhase
+    @State private var savedNotice: String?
 
     var body: some Scene {
         WindowGroup {
@@ -39,9 +40,28 @@ struct SigninHubApp: App {
             }
             .sheet(isPresented: $showAddAccount, onDismiss: {
                 // 登录/添加完回来，让网页重新拉一次数据，否则要等它 25 秒轮询才刷出卡片
-                shell.webView.reload()
+                shell.reloadWeb()
             }) {
-                AddAccountView(store: store, preset: pendingPlatform)
+                AddAccountView(store: store, preset: pendingPlatform) { account in
+                    let cred: String
+                    if !account.accessToken.isEmpty {
+                        cred = "token \(account.accessToken.count) 字符"
+                    } else if !account.cookie.isEmpty {
+                        cred = "Cookie \(account.cookie.count) 字符"
+                    } else {
+                        cred = "⚠️ 凭据为空"
+                    }
+                    savedNotice = "已保存 \(account.platform.title)：\(cred)\n当前账号共 \(store.accounts.count) 个"
+                    shell.reloadWeb()
+                }
+            }
+            .alert("保存结果", isPresented: Binding(
+                get: { savedNotice != nil },
+                set: { if !$0 { savedNotice = nil } }
+            )) {
+                Button("好") { savedNotice = nil }
+            } message: {
+                Text(savedNotice ?? "")
             }
             .onChange(of: shell.uiAction) { value in
                 guard let value = value else { return }
@@ -60,7 +80,8 @@ struct SigninHubApp: App {
                 Task { @MainActor in
                     if let account = await WorkBuddyOAuth.resumePending() {
                         store.add(account)
-                        shell.webView.reload()
+                        savedNotice = "已保存 \(account.platform.title)：token \(account.accessToken.count) 字符\n当前账号共 \(store.accounts.count) 个"
+                        shell.reloadWeb()
                     }
                 }
             }

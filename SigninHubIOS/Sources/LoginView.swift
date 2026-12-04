@@ -12,11 +12,14 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
     private let platform: Platform
     private let global: Bool
     private let name: String
+    /// 保存回调：由 LoginView 注入，拿到账号立刻回调，不依赖视图的 onChange
+    private let onSave: ((Account) -> Void)?
     private var finished = false
     /// WorkBuddy 的授权页地址（用系统浏览器打开时要用）
     private(set) var authURL: String = ""
 
-    init(platform: Platform, global: Bool, name: String) {
+    init(platform: Platform, global: Bool, name: String, onSave: ((Account) -> Void)? = nil) {
+        self.onSave = onSave
         self.platform = platform
         self.global = global
         self.name = name
@@ -188,6 +191,7 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
         finished = true
         WorkBuddyOAuth.clearPending()
         status = "已获取凭据，正在保存…"
+        onSave?(account)
         result = account
     }
 
@@ -265,7 +269,8 @@ struct LoginView: View {
         self.global = global
         self.name = name
         self.onAccount = onAccount
-        _model = StateObject(wrappedValue: LoginModel(platform: platform, global: global, name: name))
+        _model = StateObject(wrappedValue: LoginModel(platform: platform, global: global,
+                                                      name: name, onSave: onAccount))
     }
 
     var body: some View {
@@ -308,9 +313,8 @@ struct LoginView: View {
                 }
             }
             .onChange(of: model.result) { account in
-                guard let account = account else { return }
-                dismiss()
-                onAccount(account)
+                // 账号已经由 model 的 onSave 回调保存过了，这里只负责关页面
+                if account != nil { dismiss() }
             }
         }
     }
