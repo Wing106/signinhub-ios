@@ -5,6 +5,12 @@ import Security
 enum KeychainStore {
     private static let service = "com.signhub.ios"
 
+    /// 兜底键前缀：未签名的包（TrollStore 直装、CODE_SIGNING_ALLOWED=NO）没有
+    /// application-identifier entitlement，Keychain 的 SecItemAdd 会返回
+    /// errSecMissingEntitlement(-34018)。不兜底的话账号写不进去 —— 表现就是
+    /// 「登录完自动关掉了，但账号不见了」。
+    private static func fallbackKey(_ key: String) -> String { "shb.kc." + key }
+
     static func set(_ data: Data, for key: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -15,7 +21,12 @@ enum KeychainStore {
         var add = query
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(add as CFDictionary, nil)
+        let status = SecItemAdd(add as CFDictionary, nil)
+        if status == errSecSuccess {
+            UserDefaults.standard.removeObject(forKey: fallbackKey(key))
+        } else {
+            UserDefaults.standard.set(data, forKey: fallbackKey(key))
+        }
     }
 
     static func get(_ key: String) -> Data? {
@@ -27,8 +38,12 @@ enum KeychainStore {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
-        return item as? Data
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+           let data = item as? Data {
+            return data
+        }
+        // Keychain 不可用（未签名包）时读兜底
+        return UserDefaults.standard.data(forKey: fallbackKey(key))
     }
 
     static func remove(_ key: String) {
@@ -38,5 +53,6 @@ enum KeychainStore {
             kSecAttrAccount as String: key,
         ]
         SecItemDelete(query as CFDictionary)
+        UserDefaults.standard.removeObject(forKey: fallbackKey(key))
     }
 }
