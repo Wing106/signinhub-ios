@@ -262,6 +262,13 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
           el.className = 'muted small';
           el.style.cssText = 'margin:16px 4px 6px;opacity:.75';
           el.textContent = 'iOS 版 ' + v;
+          // 顺带显示账号数：登录后如果这里是 0，说明凭据没存进去（原生侧问题）；
+          // 如果 >0 但界面没卡片，才是网页渲染问题。
+          fetch('/api/wb_accounts').then(function (r) { return r.json(); }).then(function (d) {
+            if (d && Array.isArray(d.list)) {
+              el.textContent = 'iOS 版 ' + v + ' · WorkBuddy 账号 ' + d.list.length + ' 个';
+            }
+          }).catch(function () {});
           box.parentNode.appendChild(el);
         }
         document.addEventListener('DOMContentLoaded', paint);

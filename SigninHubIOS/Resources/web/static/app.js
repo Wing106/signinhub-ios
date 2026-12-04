@@ -3818,9 +3818,18 @@
         await new Promise((r) => setTimeout(r, 350));
         try { state.config = await api("/api/config"); } catch (_) { state.config = null; }
       }
+      // iOS 版兜底：/api/config 万一取不到（桥接层返回空对象等），
+      // 直接用 /api/status 里已经拿到的 providers 拼一份最小配置，
+      // 保证「签到配置」的平台卡与绿色「登录主账号」按钮一定能渲染。
       if (!state.config || !state.config.providers) {
-        const msg = (state.config && state.config.error) || "接口没有返回 providers";
-        toast("读取配置失败：" + msg + "（下拉刷新可重试）", 4000);
+        const list = (st && st.providers) || [];
+        if (list.length) {
+          const providers = {};
+          list.forEach((p) => {
+            providers[p.key] = { enabled: p.enabled !== false, mode: p.mode || "http" };
+          });
+          state.config = { providers: providers, degraded: true };
+        }
       }
       if (state.config && state.config.providers) {
         $("#webhook").value = (state.config.notify && state.config.notify.webhook_url) || "";
