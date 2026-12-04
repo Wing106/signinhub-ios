@@ -62,7 +62,7 @@ enum LocalAPI {
             return json(statsPayload())
 
         case ("GET", "/api/heat"):
-            return json(heatPayload())
+            return json(await heatPayload())
 
         case ("GET", "/api/auto_status"):
             return json(["ok": true, "enabled": false, "times": [String](), "mode": "ios-bg",
