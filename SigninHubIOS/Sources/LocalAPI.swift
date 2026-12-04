@@ -39,7 +39,12 @@ enum LocalAPI {
             return json(await statusPayload())
 
         case ("GET", "/api/config"):
-            return json(["ok": true, "config": configPayload()])
+            // 注意：网页是 `state.config.providers` 直接读**根层**的，
+            // 包一层 {"config": {...}} 会让它判定「接口没有返回 providers」，
+            // 配置页整片卡片（包括绿色「登录主账号」按钮）就不渲染了。
+            var cfg = configPayload()
+            cfg["ok"] = true
+            return json(cfg)
 
         case ("POST", "/api/config"):
             return json(["ok": true])
