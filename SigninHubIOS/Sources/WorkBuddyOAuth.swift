@@ -84,6 +84,51 @@ enum WorkBuddyOAuth {
         return Token(accessToken: at, refreshToken: rt, domain: JSONHelp.str(d["domain"]))
     }
 
+    // MARK: - 未完成的授权（跨前后台续上）
+
+    struct Pending {
+        var state: String
+        var global: Bool
+    }
+
+    private static let pendingKey = "wb.oauth.pending"
+
+    static func savePending(_ p: Pending) {
+        UserDefaults.standard.set(["state": p.state, "global": p.global], forKey: pendingKey)
+    }
+
+    static func loadPending() -> Pending? {
+        guard let d = UserDefaults.standard.dictionary(forKey: pendingKey),
+              let state = d["state"] as? String, !state.isEmpty else { return nil }
+        return Pending(state: state, global: (d["global"] as? Bool) ?? false)
+    }
+
+    static func clearPending() {
+        UserDefaults.standard.removeObject(forKey: pendingKey)
+    }
+
+    /// 回到前台时调用：有未完成的授权就查一次，成了就返回账号。
+    ///
+    /// 为什么需要它：走「用 Safari」登录时，App 在后台被挂起，登录期间的 2 秒轮询
+    /// 是停的；用户带着已完成的授权切回来时，如果这期间超过了 10 分钟窗口，
+    /// 原来的 Task 早就超时了 —— 表现为「登录成功、切回 App 却没账号」。
+    static func resumePending(name: String = "") async -> Account? {
+        guard let p = loadPending() else { return nil }
+        guard let token = await poll(global: p.global, state: p.state) else { return nil }
+        let prof = await profile(global: p.global, state: p.state, token: token)
+        clearPending()
+        return Account(
+            platform: .workbuddy,
+            name: name.isEmpty ? prof.uid : name,
+            uid: prof.uid,
+            enterpriseId: prof.enterpriseId,
+            domain: token.domain,
+            global: p.global,
+            accessToken: token.accessToken,
+            refreshToken: token.refreshToken
+        )
+    }
+
     /// ④ 用刚拿到的 token 补 uid / enterpriseId
     static func profile(global: Bool, state: String, token: Token) async -> (uid: String, enterpriseId: String) {
         let url = endpoint(global: global) + "/v2/plugin/login/account?state=" + state

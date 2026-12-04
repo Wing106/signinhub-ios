@@ -62,6 +62,7 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
             }
             await MainActor.run {
                 self.authURL = start.authUrl
+                WorkBuddyOAuth.savePending(WorkBuddyOAuth.Pending(state: start.state, global: self.global))
                 self.status = "用手机号登录成功后自动保存；微信登录请点右上角「用 Safari」"
                 self.load(start.authUrl)
             }
@@ -94,7 +95,21 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
             await MainActor.run {
-                if !self.finished { self.status = "登录超时（10 分钟），可返回手动粘贴 token" }
+                if !self.finished { self.status = "登录超时（10 分钟）。若已在 Safari 里登录完成，切回 App 会自动补上" }
+            }
+        }
+    }
+
+    /// 手动点一下：立刻向服务端查一次授权结果（Safari 登录回来后用）
+    func checkPendingNow() {
+        status = "正在查询登录状态…"
+        Task {
+            if let account = await WorkBuddyOAuth.resumePending(name: name) {
+                await MainActor.run { self.finish(account) }
+            } else {
+                await MainActor.run {
+                    self.status = "还没拿到授权：确认在网页里已登录成功，稍等几秒再点一次"
+                }
             }
         }
     }
@@ -171,6 +186,7 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
     private func finish(_ account: Account) {
         if finished { return }
         finished = true
+        WorkBuddyOAuth.clearPending()
         status = "已获取凭据，正在保存…"
         result = account
     }
@@ -263,6 +279,11 @@ struct LoginView: View {
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
+                    if platform == .workbuddy {
+                        Button("我已登录") { model.checkPendingNow() }
+                            .font(.footnote)
+                            .buttonStyle(.borderless)
+                    }
                 }
                 .padding(10)
                 .background(Color.secondary.opacity(0.08))

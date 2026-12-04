@@ -7,6 +7,7 @@ struct SigninHubApp: App {
     @StateObject private var shell = WebShell()
     @State private var showAddAccount = false
     @State private var pendingPlatform: Platform = .workbuddy
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -52,6 +53,16 @@ struct SigninHubApp: App {
                     showAddAccount = true
                 }
                 shell.uiAction = nil
+            }
+            .onChange(of: scenePhase) { phase in
+                guard phase == .active else { return }
+                // 从 Safari 登录回来：查一次未完成的授权，成功就直接入库
+                Task { @MainActor in
+                    if let account = await WorkBuddyOAuth.resumePending() {
+                        store.add(account)
+                        shell.webView.reload()
+                    }
+                }
             }
             .onAppear {
                 shell.startOnce()
