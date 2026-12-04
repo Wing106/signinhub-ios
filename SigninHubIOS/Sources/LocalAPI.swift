@@ -65,7 +65,7 @@ enum LocalAPI {
             return json(heatPayload())
 
         case ("GET", "/api/auto_status"):
-            return json(["ok": true, "enabled": false, "times": [], "mode": "ios-bg",
+            return json(["ok": true, "enabled": false, "times": [String](), "mode": "ios-bg",
                          "message": "iOS 不允许后台精确定时，打开 App 时自动补签"])
 
         case ("POST", "/api/reset_creds"):
@@ -218,8 +218,8 @@ enum LocalAPI {
             "local_mode": true,
             "crypto_ok": true,
             "creds_lost": false,
-            "scheduler": ["enabled": false, "times": [], "jitter_min": 0, "timezone_offset_hours": 8],
-            "assets": [],
+            "scheduler": ["enabled": false, "times": [String](), "jitter_min": 0, "timezone_offset_hours": 8],
+            "assets": [[String: Any]](),
             "notify": ["enabled": false, "kind": "", "configured": false],
         ]
     }
@@ -233,8 +233,8 @@ enum LocalAPI {
                 "enabled": true,
                 "mode": mode(p),
                 "wb": ["variant": "cn"],
-                "huawei": [:],
-                "qianfan": [:],
+                "huawei": [String: Any](),
+                "qianfan": [String: Any](),
             ]
         }
         return [
@@ -251,7 +251,7 @@ enum LocalAPI {
         let list = AppStore.shared.accounts.filter { PlatformAPI.hasCredential($0) }
         if list.isEmpty {
             return ["ok": true, "trigger": "local", "skipped": true, "done": false,
-                    "message": "没有可签到的账号", "results": [:], "summary": "没有可签到的账号"]
+                    "message": "没有可签到的账号", "results": [String: Any](), "summary": "没有可签到的账号"]
         }
         for account in list {
             await AppStore.shared.checkin(account)
@@ -383,7 +383,7 @@ enum LocalAPI {
     /// 官网热力图。拿不到就退回本机记录。
     static func heatPayload() async -> [String: Any] {
         guard let account = growthAccount() else {
-            return ["ok": false, "error": "还没登录 WorkBuddy", "cells": [], "today": [:]
+            return ["ok": false, "error": "还没登录 WorkBuddy", "cells": [[String: Any]](), "today": [String: Any]()
             ]
         }
         var cells: [[String: Any]] = []
@@ -490,7 +490,7 @@ enum LocalAPI {
             "used_total": detail.used,
             "official_total": detail.remaining,
             "plan_name": "",
-            "groups": [],
+            "groups": [[String: Any]](),
             "expiring": NSNull() as Any,
         ]
 
