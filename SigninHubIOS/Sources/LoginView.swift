@@ -275,12 +275,13 @@ struct LoginView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
-                if platform == .workbuddy {
-                    ToolbarItem(placement: .confirmationAction) {
+                // 注意：ToolbarItem 本身不能放在 if/else 里 —— 那会生成 _ConditionalContent，
+                // 而它对 ToolbarContent 的适配只在 iOS 16+ 才有（iOS 15 会告警）。
+                // 把条件放进 Button 的 label 里就绕开了。
+                ToolbarItem(placement: .confirmationAction) {
+                    if platform == .workbuddy {
                         Button("用 Safari") { model.openInSystemBrowser() }
-                    }
-                } else {
-                    ToolbarItem(placement: .confirmationAction) {
+                    } else {
                         Button("完成") { model.finishCookieLogin() }
                     }
                 }
