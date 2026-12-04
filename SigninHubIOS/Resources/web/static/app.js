@@ -2128,7 +2128,9 @@
 
     // 只渲染「当前后端认得」的 provider：手机端 LocalApi 有豆包，电脑端 Python 后端还没有，
     // 直接用 Object.keys(LABELS) 会在电脑端多出一张点了就报错的空卡片。
-    const knownKeys = Object.keys(LABELS).filter((k) => cfg.providers[k] || st.some((x) => x.key === k));
+    // iOS 版只做了这 3 家：白名单过滤，避免配置页冒出点了也没用的空卡
+    const IOS_KEYS = ["workbuddy", "huawei", "qianfan"];
+    const knownKeys = IOS_KEYS.filter((k) => cfg.providers[k] || st.some((x) => x.key === k));
     box.innerHTML = knownKeys.map((key) => {
       const p = cfg.providers[key] || {};
       const info = st.find((x) => x.key === key) || {};
@@ -4348,7 +4350,8 @@
     if (!box) return;
     // 记住哪些卡片是展开的：重进设置页不该把用户刚展开的又收回去
     const openKeys = $$(".prov-card.open", box).map((c) => c.dataset.key);
-    box.innerHTML = GUIDE.map((g) => {
+    const GUIDE_IOS = GUIDE.filter((g) => ["workbuddy", "huawei", "qianfan"].indexOf(g.key) >= 0);
+    box.innerHTML = GUIDE_IOS.map((g) => {
       const k = g.key || "general";
       const ready = !g.key;
       const badge = ready ? `<span class="pv-badge off">通用</span>` : `<span class="pv-badge ok">${g.rows.length} 条</span>`;
@@ -4393,7 +4396,7 @@
     });
 
     const st = $("#guideState");
-    if (st) st.textContent = (GUIDE.length - 1) + " 个 AGENT";
+    if (st) st.textContent = GUIDE.filter((g) => ["workbuddy", "huawei", "qianfan"].indexOf(g.key) >= 0).length + " 个 AGENT";
   }
 
   /**
