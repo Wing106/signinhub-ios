@@ -33,7 +33,7 @@ enum LocalAPI {
 
         switch (method, p) {
         case ("GET", "/api/ping"):
-            return json(["ok": true, "local": true, "appVersion": "ios-0.2", "versionCode": 2])
+            return json(["ok": true, "local": true, "appVersion": AppVersion.current, "versionCode": 5])
 
         case ("GET", "/api/status"):
             return json(await statusPayload())

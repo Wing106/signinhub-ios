@@ -115,7 +115,7 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         config.mediaTypesRequiringUserActionForPlayback = []
 
         let content = WKUserContentController()
-        content.addUserScript(WKUserScript(source: WebShell.fetchShim,
+        content.addUserScript(WKUserScript(source: "window.__SHB_VERSION = '\(AppVersion.current)';\n" + WebShell.fetchShim,
                                            injectionTime: .atDocumentStart,
                                            forMainFrameOnly: false))
         config.userContentController = content
@@ -251,6 +251,23 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       function post(ui, arg) {
         try { window.webkit.messageHandlers.shb.postMessage({ ui: ui, arg: String(arg || '') }); } catch (e) {}
       }
+      // 在「设置 → 使用说明」底部显示版本号，方便核对装的是哪一版
+      (function () {
+        function paint() {
+          var v = window.__SHB_VERSION || '';
+          var box = document.getElementById('guideList');
+          if (!v || !box || document.getElementById('shbVersion')) { return; }
+          var el = document.createElement('div');
+          el.id = 'shbVersion';
+          el.className = 'muted small';
+          el.style.cssText = 'margin:16px 4px 6px;opacity:.75';
+          el.textContent = 'iOS 版 ' + v;
+          box.parentNode.appendChild(el);
+        }
+        document.addEventListener('DOMContentLoaded', paint);
+        setTimeout(paint, 1000);
+        setTimeout(paint, 3000);
+      })();
       var origFetch = window.fetch;
       window.fetch = function (input, init) {
         var url = (typeof input === 'string') ? input : ((input && input.url) || '');
