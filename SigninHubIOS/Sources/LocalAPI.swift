@@ -148,7 +148,7 @@ enum LocalAPI {
                     "status": rec?.status ?? "idle",
                     "message": rec?.message ?? "今日尚未执行",
                     "points": rec?.gained ?? "",
-                    "total_points": balance as Any? ?? NSNull(),
+                    "total_points": (balance.map { $0 as Any }) ?? NSNull(),
                     "used_points": NSNull() as Any,
                 ])
             }
@@ -173,7 +173,7 @@ enum LocalAPI {
                 "message": message,
                 "points": main?["points"] ?? "",
                 "time": "",
-                "total_points": (main?["total_points"] as Any?) ?? NSNull(),
+                "total_points": (main?["total_points"]) ?? NSNull(),
                 "used_points": NSNull() as Any,
                 "accounts": acctRows,
             ])
