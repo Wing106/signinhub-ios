@@ -94,11 +94,7 @@ struct AccountRow: View {
         ["失败", "错误", "拒绝", "异常", "过期", "未授权"].contains { text.contains($0) }
     }
 
-    private var title: String {
-        if !account.name.isEmpty { return account.name }
-        if !account.uid.isEmpty { return account.uid }
-        return account.platform.title
-    }
+    private var title: String { account.displayTitle }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -689,7 +685,7 @@ struct NativeAccountsView: View {
                         HStack(spacing: 8) {
                             Text(account.platform.title)
                                 .font(.subheadline).bold()
-                            Text(account.name.isEmpty ? (account.uid.isEmpty ? "未命名" : account.uid) : account.name)
+                            Text(account.displayTitle)
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                             Spacer()

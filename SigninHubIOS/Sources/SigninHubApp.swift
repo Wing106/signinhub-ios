@@ -10,12 +10,17 @@ struct SigninHubApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var savedNotice: String?
     @State private var showNativeAccounts = false
-    @State private var showWebUI = false
+    enum UIMode: String, CaseIterable {
+        case webFull = "原版界面"
+        case webLite = "简版界面"
+        case native = "原生界面"
+    }
+    @State private var uiMode: UIMode = .webFull
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if showWebUI && !shell.failed {
+                if uiMode != .native && !shell.failed {
                     ZStack(alignment: .bottomTrailing) {
                         WebShellContainer(shell: shell)
 
@@ -35,6 +40,16 @@ struct SigninHubApp: App {
                         }
                         .padding(.trailing, 18)
                         .padding(.bottom, 92)
+                        .contextMenu {
+                            ForEach(UIMode.allCases, id: \.self) { mode in
+                                Button(mode.rawValue) {
+                                    uiMode = mode
+                                    if mode != .native {
+                                        shell.load(page: mode == .webLite ? "index-lite.html" : "index.html")
+                                    }
+                                }
+                            }
+                        }
 
                         // 原生角标：账号数与版本，跟网页无关。
                         // 这里显示 0 就是真没存进去；显示 1 而网页没卡片，才是渲染问题。
@@ -159,9 +174,16 @@ struct SigninHubApp: App {
         }
         .overlay(alignment: .topTrailing) {
             Menu {
-                Button(showWebUI ? "切回原生界面" : "打开网页界面（实验）") {
-                    showWebUI.toggle()
-                    if showWebUI { shell.startOnce() }
+                ForEach(UIMode.allCases, id: \.self) { mode in
+                    Button {
+                        uiMode = mode
+                        if mode != .native {
+                            shell.load(page: mode == .webLite ? "index-lite.html" : "index.html")
+                        }
+                    } label: {
+                        if uiMode == mode { Label(mode.rawValue, systemImage: "checkmark") }
+                        else { Text(mode.rawValue) }
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")

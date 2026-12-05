@@ -187,7 +187,7 @@
         var fail = stt === "fail";
         var done = stt === "success" || stt === "already";
         var name = a ? (a.label || ("账号 " + (i + 1))) : ("账号 " + (i + 1));
-        var uid = a && a.uid ? (" · " + a.uid.slice(-6)) : "";
+        var uid = "";
         var total = a && a.total_points != null ? a.total_points : null;
         var line =
           '<div class="acct">' +

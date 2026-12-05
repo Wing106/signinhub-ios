@@ -160,15 +160,20 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         load()
     }
 
-    func load() {
+    /// 当前加载哪个页面：原版（index.html）或精简版（index-lite.html）
+    private(set) var page = "index.html"
+
+    func load(page name: String? = nil) {
         guard assetHandler != nil else {
             failed = true
             return
         }
-        guard let url = URL(string: "shb://local/index-lite.html") else {
+        if let name = name { page = name }
+        guard let url = URL(string: "shb://local/\(page)") else {
             failed = true
             return
         }
+        failed = false
         webView.load(URLRequest(url: url))
     }
 
@@ -182,7 +187,7 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     func reloadWeb() {
         // 直接重新发起一次导航（不是 reload()）：自定义 scheme 下 reload 会复用旧文档，
         // 页面里的 state 与 DOM 都不重建，表现就是「明明存了账号，界面还是旧的」。
-        if let url = URL(string: "shb://local/index-lite.html") {
+        if let url = URL(string: "shb://local/\(page)") {
             webView.load(URLRequest(url: url))
         } else {
             webView.reload()
@@ -242,7 +247,10 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         if (!p) { return; }
         delete pending[id];
         try {
-          p.resolve(new Response(body == null ? '{}' : body, {
+          // 关键：body 可能已经是对象（原生侧把 JSON 内联进调用），
+          // 直接塞进 Response 会被转成 "[object Object]"，r.json() 必然抛错。
+          var text = (body == null) ? '{}' : (typeof body === 'string' ? body : JSON.stringify(body));
+          p.resolve(new Response(text, {
             status: status || 200,
             headers: { 'Content-Type': 'application/json' }
           }));

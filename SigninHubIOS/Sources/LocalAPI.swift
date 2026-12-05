@@ -124,10 +124,7 @@ enum LocalAPI {
     }
 
     static func displayName(_ a: Account) -> String {
-        if !a.name.isEmpty { return a.name }
-        let accts = AppStore.shared.accounts.filter { $0.platform == a.platform }
-        if let idx = accts.firstIndex(where: { $0.id == a.id }) { return "账号 \(idx + 1)" }
-        return a.platform.title
+        a.displayTitle
     }
 
     static func todayRecord(_ accountId: String) -> HistoryRecord? {

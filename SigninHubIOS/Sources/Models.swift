@@ -164,11 +164,30 @@ enum JSONHelp {
 
 /// App 版本号。每次改动功能就往上加，同时会显示在「设置 → 使用说明」底部，
 /// 用来核对手机上装的是不是最新包。
+extension Account {
+    /// 界面上显示的名字。OAuth 拿不到昵称时 name 会是一串编号，
+    /// 这种就直接显示「尾号 1234」，比一长串数字可读。
+    var displayTitle: String {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty, !Account.looksLikeId(trimmed) { return trimmed }
+        if !uid.isEmpty { return "尾号 " + String(uid.suffix(4)) }
+        return trimmed.isEmpty ? platform.title : trimmed
+    }
+
+    /// 纯数字 / uuid / 长哈希 —— 这类当编号处理
+    static func looksLikeId(_ text: String) -> Bool {
+        let digits = text.filter { $0.isNumber }.count
+        if text.count >= 12, digits >= text.count - 2 { return true }
+        if text.contains("-"), text.count >= 16 { return true }
+        return false
+    }
+}
+
 extension Notification.Name {
     /// 原生侧签完/改完账号后，通知外壳刷新网页
     static let shbReloadWeb = Notification.Name("shb.reloadWeb")
 }
 
 enum AppVersion {
-    static let current = "v2.1"
+    static let current = "v2.2"
 }

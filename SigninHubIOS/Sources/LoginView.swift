@@ -81,7 +81,9 @@ final class LoginModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
                 if let token = await WorkBuddyOAuth.poll(global: global, state: state) {
                     let prof = await WorkBuddyOAuth.profile(global: global, state: state, token: token)
                     await MainActor.run {
-                        let displayName = self.name.isEmpty ? prof.uid : self.name
+                        let displayName = self.name.isEmpty
+                            ? (prof.displayName.isEmpty ? prof.uid : prof.displayName)
+                            : self.name
                         self.finish(Account(
                             platform: .workbuddy,
                             name: displayName,

@@ -119,7 +119,7 @@ enum WorkBuddyOAuth {
         clearPending()
         return Account(
             platform: .workbuddy,
-            name: name.isEmpty ? prof.uid : name,
+            name: name.isEmpty ? (prof.displayName.isEmpty ? prof.uid : prof.displayName) : name,
             uid: prof.uid,
             enterpriseId: prof.enterpriseId,
             domain: token.domain,
@@ -130,12 +130,20 @@ enum WorkBuddyOAuth {
     }
 
     /// ④ 用刚拿到的 token 补 uid / enterpriseId
-    static func profile(global: Bool, state: String, token: Token) async -> (uid: String, enterpriseId: String) {
+    static func profile(global: Bool, state: String, token: Token) async -> (uid: String, enterpriseId: String, displayName: String) {
         let url = endpoint(global: global) + "/v2/plugin/login/account?state=" + state
         let (_, obj) = await request(url: url, token: token.accessToken, domain: token.domain)
-        guard let d = JSONHelp.dict(obj["data"]) else { return ("", "") }
+        guard let d = JSONHelp.dict(obj["data"]) else { return ("", "", "") }
         var ent = JSONHelp.str(d["enterpriseId"])
         if ent.isEmpty { ent = JSONHelp.str(d["enterprise_id"]) }
-        return (JSONHelp.str(d["uid"]), ent)
+
+        // 昵称/手机号在字段名上各家不一，能捞到哪个用哪个；都没有就让界面显示「尾号 xxxx」
+        var name = ""
+        let inner = JSONHelp.dict(d["user"]) ?? JSONHelp.dict(d["account"]) ?? [:]
+        for key in ["nickname", "nickName", "name", "displayName", "phone", "mobile", "email"] {
+            if name.isEmpty { name = JSONHelp.str(d[key]) }
+            if name.isEmpty { name = JSONHelp.str(inner[key]) }
+        }
+        return (JSONHelp.str(d["uid"]), ent, name)
     }
 }
