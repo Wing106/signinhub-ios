@@ -88,7 +88,45 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
 
-  // 自检：把每一步的结果/报错直接印在页面上，方便截图定位
+  // ============ 直接走原生桥（不依赖 fetch 改写）============
+  // 之前依赖注入脚本替换 window.fetch，实测在自定义 scheme 下没生效，
+  // 请求会打到 shb://local/api/xxx 上拿 404。这里改成直接 postMessage，
+  // 只依赖 messageHandlers.shb（自检已确认 bridge=1）。
+  var CB = {};
+  var SEQ = 0;
+
+  window.__shbReply = function (id, status, body) {
+    var cb = CB[id];
+    if (!cb) { return; }
+    delete CB[id];
+    try { cb.resolve(JSON.parse(body == null ? "{}" : body)); }
+    catch (e) { cb.resolve({ ok: false, error: "解析返回失败" }); }
+  };
+
+  function api(path, method, body) {
+    var ms = /\/api\/(checkin|test|growth)/.test(path) ? 120000 : 20000;
+    return new Promise(function (resolve, reject) {
+      var id = "r" + (++SEQ) + "_" + Date.now();
+      var timer = setTimeout(function () {
+        if (CB[id]) { delete CB[id]; reject(new Error("超时（" + (ms / 1000) + " 秒）")); }
+      }, ms);
+      CB[id] = {
+        resolve: function (v) { clearTimeout(timer); resolve(v); },
+        reject: function (e) { clearTimeout(timer); reject(e); }
+      };
+      try {
+        window.webkit.messageHandlers.shb.postMessage({
+          id: id, path: path, method: method || "GET", body: body || ""
+        });
+      } catch (e) {
+        delete CB[id];
+        clearTimeout(timer);
+        reject(e);
+      }
+    });
+  }
+
+  // ============ 自检 ============
   var DIAG = [];
   function diag(msg) {
     DIAG.push(msg);
@@ -101,18 +139,22 @@
     diag("REJ " + ((r && (r.message || r)) || "unknown"));
   });
 
-  function api(path, opts) {
-    return fetch(path, opts || {}).then(function (r) { return r.json(); });
-  }
+  var LABEL = { workbuddy: "WorkBuddy", huawei: "华为码道", qianfan: "百度千帆" };
+  var ORDER = ["workbuddy", "huawei", "qianfan"];
 
   function fmt(n) {
     if (n === null || n === undefined || n === "" || isNaN(Number(n))) { return "—"; }
     var v = Number(n);
     return (v === Math.round(v)) ? String(Math.round(v)) : v.toFixed(2);
   }
-
-  var LABEL = { workbuddy: "WorkBuddy", huawei: "华为码道", qianfan: "百度千帆" };
-  var ORDER = ["workbuddy", "huawei", "qianfan"];
+  function esc(t) {
+    return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function statusText(s) {
+    if (s === "success" || s === "already") { return "今日已签"; }
+    if (s === "fail") { return "失败"; }
+    return "未签到";
+  }
 
   function paintStatus(st) {
     $("dayLabel").textContent = "今日 " + (st.day || "");
@@ -123,9 +165,8 @@
       var accts = Array.isArray(p.accounts) ? p.accounts : [];
       var ready = !!p.ready;
       var total = (accts[0] && accts[0].total_points != null) ? accts[0].total_points : null;
-      var st2 = (accts[0] && accts[0].status) || p.status || "idle";
+      var stt = (accts[0] && accts[0].status) || p.status || "idle";
       var msg = (accts[0] && accts[0].message) || p.message || "";
-
       var el = document.createElement("div");
       el.className = "card";
       el.innerHTML =
@@ -135,33 +176,21 @@
         '</div>' +
         '<div class="row" style="margin-top:8px">' +
           '<span class="muted grow">余额 ' + fmt(total) + '</span>' +
-          '<span class="muted">' + statusText(st2) + '</span>' +
+          '<span class="muted">' + statusText(stt) + '</span>' +
         '</div>' +
         (msg ? '<div class="msg">' + esc(msg) + '</div>' : '') +
         '<div class="btn-row">' +
           '<button data-login="' + p.key + '" class="ghost">' + (ready ? "追加账号" : "登录") + '</button>' +
-          '<button data-checkin="' + p.key + '" ' + (ready ? "" : "disabled") + '>签到</button>' +
+          '<button data-checkin="' + p.key + '"' + (ready ? "" : " disabled") + '>签到</button>' +
         '</div>';
       box.appendChild(el);
     });
-
     box.querySelectorAll("[data-login]").forEach(function (b) {
       b.addEventListener("click", function () { openLogin(b.getAttribute("data-login")); });
     });
     box.querySelectorAll("[data-checkin]").forEach(function (b) {
       b.addEventListener("click", function () { checkin(b.getAttribute("data-checkin"), b); });
     });
-  }
-
-  function statusText(s) {
-    if (s === "success") { return "今日已签"; }
-    if (s === "already") { return "今日已签"; }
-    if (s === "fail") { return "失败"; }
-    return "未签到";
-  }
-
-  function esc(t) {
-    return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
   function paintAccounts(d) {
@@ -190,10 +219,7 @@
     }
     $("growthState").textContent = (g.completed || 0) + "/" + (g.total || 0) + " 可做";
     var rows = g.tasks || [];
-    if (!rows.length) {
-      box.innerHTML = '<div class="empty">没有可做的项目</div>';
-      return;
-    }
+    if (!rows.length) { box.innerHTML = '<div class="empty">没有可做的项目</div>'; return; }
     box.innerHTML = rows.map(function (t) {
       var cls = t.status === "completed" ? "claim" : (t.status === "claimed" ? "done" : "todo");
       var tag = t.status === "completed" ? "可领" : (t.status === "claimed" ? "已完成" : "待做");
@@ -206,73 +232,74 @@
   }
 
   function openLogin(key) {
-    if (window.SignHubApi && window.SignHubApi.openLogin) {
-      try { window.SignHubApi.openLogin(key); return; } catch (e) {}
-    }
-    alert("无法唤起登录页");
+    try { window.webkit.messageHandlers.shb.postMessage({ ui: "login", arg: key }); }
+    catch (e) { alert("无法唤起登录页：" + e.message); }
   }
 
   function checkin(key, btn) {
     if (btn) { btn.disabled = true; btn.textContent = "签到中…"; }
-    api("/api/checkin/" + key, { method: "POST" })
-      .then(function () { return loadAll(); })
-      .catch(function () {})
+    api("/api/checkin/" + key, "POST")
+      .then(loadAll)
+      .catch(function (e) { alert("签到失败：" + e.message); })
       .then(function () { if (btn) { btn.disabled = false; btn.textContent = "签到"; } });
   }
 
   function loadAll() {
     return Promise.all([
-      api("/api/status").catch(function () { return null; }),
-      api("/api/wb_accounts").catch(function () { return null; }),
-      api("/api/growth").catch(function () { return null; }),
+      api("/api/status").catch(function (e) { return { __err: e.message }; }),
+      api("/api/wb_accounts").catch(function (e) { return { __err: e.message }; }),
+      api("/api/growth").catch(function (e) { return { __err: e.message }; }),
       api("/api/ping").catch(function () { return null; })
     ]).then(function (r) {
-      diag("shim=" + (window.__shbInstalled ? "1" : "0") +
-           " bridge=" + ((window.webkit && window.webkit.messageHandlers &&
-                          window.webkit.messageHandlers.shb) ? "1" : "0"));
+      function state(x, n) {
+        if (!x) { return "fail"; }
+        if (x.__err) { return "fail(" + x.__err + ")"; }
+        return n(x);
+      }
       diag("ping=" + (r[3] ? "ok" : "fail"));
-      diag("status=" + (r[0] ? ((r[0].providers || []).length + "P") : "fail"));
-      diag("acct=" + (r[1] && r[1].list ? r[1].list.length : "fail"));
-      diag("growth=" + (r[2] && r[2].ok ? "ok" : "no"));
-      if (r[0]) { paintStatus(r[0]); }
-      paintAccounts(r[1]);
-      paintGrowth(r[2]);
+      diag("status=" + state(r[0], function (x) { return (x.providers || []).length + "P"; }));
+      diag("acct=" + state(r[1], function (x) { return (x.list || []).length; }));
+      diag("growth=" + state(r[2], function (x) { return x.ok ? "ok" : "no"; }));
+
+      if (r[0] && !r[0].__err) { paintStatus(r[0]); }
+      if (r[1] && !r[1].__err) { paintAccounts(r[1]); }
+      paintGrowth(r[2] && !r[2].__err ? r[2] : null);
       if (r[3]) {
-        $("verLine").textContent = "iOS 版 " + (r[3].appVersion || "?") + " · 本地接口 " +
-          ((r[0] && r[0].providers ? r[0].providers.length : 0)) + " 个平台";
+        $("verLine").textContent = "iOS 版 " + (r[3].appVersion || "?") +
+          " · 本地接口 " + ((r[0] && r[0].providers) ? r[0].providers.length : 0) + " 个平台";
       }
     });
   }
 
-  $("refresh").addEventListener("click", function () { loadAll(); });
+  $("refresh").addEventListener("click", function () { DIAG = []; loadAll(); });
   $("addAccount").addEventListener("click", function () { openLogin("workbuddy"); });
   $("checkinAll").addEventListener("click", function () {
     var b = $("checkinAll");
     b.disabled = true; b.textContent = "签到中…";
-    api("/api/checkin/all", { method: "POST" })
-      .then(function () { return loadAll(); })
-      .catch(function () {})
+    api("/api/checkin/all", "POST")
+      .then(loadAll)
+      .catch(function (e) { alert("签到失败：" + e.message); })
       .then(function () { b.disabled = false; b.textContent = "一键签到"; });
   });
   $("growthRun").addEventListener("click", function () {
     var b = $("growthRun");
     b.disabled = true; b.textContent = "执行中…";
-    api("/api/growth/daily/run", { method: "POST" })
+    api("/api/growth/daily/run", "POST")
       .then(function (r) { if (r && r.message) { alert(r.message); } return loadAll(); })
-      .catch(function () {})
+      .catch(function (e) { alert(e.message); })
       .then(function () { b.disabled = false; b.textContent = "一键做完"; });
   });
   $("growthClaim").addEventListener("click", function () {
     var b = $("growthClaim");
     b.disabled = true; b.textContent = "领取中…";
-    api("/api/growth/claim", { method: "POST" })
+    api("/api/growth/claim", "POST")
       .then(function (r) { if (r && r.message) { alert(r.message); } return loadAll(); })
-      .catch(function () {})
+      .catch(function (e) { alert(e.message); })
       .then(function () { b.disabled = false; b.textContent = "领取奖励"; });
   });
 
   document.addEventListener("DOMContentLoaded", function () { loadAll(); });
-  setTimeout(loadAll, 600);
+  setTimeout(loadAll, 400);
 })();
 </script>
 </body>
