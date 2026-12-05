@@ -95,12 +95,21 @@
   var CB = {};
   var SEQ = 0;
 
+  // 原生侧是把 JSON 直接内联进 JS 调用里的（window.__shbReply('id',200,{...})），
+  // 所以 body 到这里通常已经是**对象**；只有字符串才需要 JSON.parse。
   window.__shbReply = function (id, status, body) {
     var cb = CB[id];
     if (!cb) { return; }
     delete CB[id];
-    try { cb.resolve(JSON.parse(body == null ? "{}" : body)); }
-    catch (e) { cb.resolve({ ok: false, error: "解析返回失败" }); }
+    var data;
+    if (body === null || body === undefined) {
+      data = {};
+    } else if (typeof body === "string") {
+      try { data = JSON.parse(body); } catch (e) { data = { ok: false, error: "解析返回失败" }; }
+    } else {
+      data = body;
+    }
+    cb.resolve(data);
   };
 
   function api(path, method, body) {
