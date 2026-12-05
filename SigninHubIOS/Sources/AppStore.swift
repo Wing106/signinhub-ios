@@ -28,13 +28,36 @@ final class AppStore: ObservableObject, @unchecked Sendable {
     func load() {
         if let data = KeychainStore.get(accountsKey),
            let list = try? JSONDecoder().decode([Account].self, from: data) {
-            accounts = list
+            accounts = AppStore.dedupe(list)
+            if accounts.count != list.count { saveAccounts() }
         }
         if let data = UserDefaults.standard.data(forKey: historyKey),
            let list = try? JSONDecoder().decode([HistoryRecord].self, from: data) {
             history = list
         }
         lastRunAt = UserDefaults.standard.object(forKey: lastRunKey) as? Date
+    }
+
+    /// 历史包袱清理：早期版本每次登录都 append，会留下同一账号的多条记录
+    static func dedupe(_ list: [Account]) -> [Account] {
+        var out: [Account] = []
+        for account in list {
+            let dup = out.firstIndex { existing in
+                guard existing.platform == account.platform else { return false }
+                if !account.uid.isEmpty, existing.uid == account.uid { return true }
+                if !account.accessToken.isEmpty, existing.accessToken == account.accessToken { return true }
+                if !account.cookie.isEmpty, existing.cookie == account.cookie { return true }
+                return false
+            }
+            if let idx = dup {
+                var merged = account
+                merged.id = out[idx].id
+                out[idx] = merged
+            } else {
+                out.append(account)
+            }
+        }
+        return out
     }
 
     private func saveAccounts() {
@@ -58,7 +81,22 @@ final class AppStore: ObservableObject, @unchecked Sendable {
     // MARK: - 账号增删改
 
     func add(_ account: Account) {
-        accounts.append(account)
+        // 同一个账号反复登录只保留一条：否则会堆出一堆重复卡片
+        // 判重口径与安卓一致 —— 优先 uid，其次 token / cookie
+        let dup = accounts.firstIndex { existing in
+            guard existing.platform == account.platform else { return false }
+            if !account.uid.isEmpty, existing.uid == account.uid { return true }
+            if !account.accessToken.isEmpty, existing.accessToken == account.accessToken { return true }
+            if !account.cookie.isEmpty, existing.cookie == account.cookie { return true }
+            return false
+        }
+        if let idx = dup {
+            var merged = account
+            merged.id = accounts[idx].id
+            accounts[idx] = merged
+        } else {
+            accounts.append(account)
+        }
         saveAccounts()
     }
 

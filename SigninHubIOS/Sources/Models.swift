@@ -165,5 +165,5 @@ enum JSONHelp {
 /// App 版本号。每次改动功能就往上加，同时会显示在「设置 → 使用说明」底部，
 /// 用来核对手机上装的是不是最新包。
 enum AppVersion {
-    static let current = "v1.0"
+    static let current = "v1.1"
 }

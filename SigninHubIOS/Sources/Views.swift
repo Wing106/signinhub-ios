@@ -661,3 +661,65 @@ struct AboutView: View {
         .navigationTitle("关于")
     }
 }
+
+// MARK: - 原生账号页（不依赖网页）
+
+/// 网页界面出问题时，这里仍能看到账号、签到、删除。
+struct NativeAccountsView: View {
+    @ObservedObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            List {
+                if store.accounts.isEmpty {
+                    Text("还没有账号。点右下角 ＋ 登录。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+
+                ForEach(store.accounts) { account in
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            Text(account.platform.title)
+                                .font(.subheadline).bold()
+                            Text(account.name.isEmpty ? (account.uid.isEmpty ? "未命名" : account.uid) : account.name)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            if store.running.contains(account.id) {
+                                ProgressView()
+                            } else {
+                                Button("签到") {
+                                    Task { @MainActor in await store.checkin(account) }
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                        HStack(spacing: 10) {
+                            if let value = store.balances[account.id] {
+                                Text("余额 \(JSONHelp.fmt(value))")
+                                    .font(.caption2).foregroundColor(.secondary)
+                            }
+                            if let message = store.messages[account.id], !message.isEmpty {
+                                Text(message)
+                                    .font(.caption2).foregroundColor(.secondary).lineLimit(2)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .onDelete { offsets in
+                    for index in offsets { store.remove(id: store.accounts[index].id) }
+                }
+            }
+            .navigationTitle("账号 \(store.accounts.count) 个")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
