@@ -13,7 +13,7 @@ struct ContentView: View {
                 .navigationViewStyle(StackNavigationViewStyle())
                 .tabItem { Label("记录", systemImage: "list.bullet.rectangle") }
 
-            NavigationView { AboutView() }
+            NavigationView { AboutView(store: store) }
                 .navigationViewStyle(StackNavigationViewStyle())
                 .tabItem { Label("关于", systemImage: "info.circle") }
         }
@@ -621,8 +621,16 @@ struct GrowthView: View {
 // MARK: - 关于
 
 struct AboutView: View {
+    @ObservedObject var store: AppStore
+
     var body: some View {
         List {
+            Section(header: Text("账号")) {
+                NavigationLink("账号管理（签到 / 删除）") {
+                    NativeAccountsView(store: store)
+                }
+            }
+
             Section(header: Text("这是什么")) {
                 Text("签到工具（非官方 iOS 版）。目前支持 WorkBuddy、华为码道、百度搭子。")
                     .font(.footnote)

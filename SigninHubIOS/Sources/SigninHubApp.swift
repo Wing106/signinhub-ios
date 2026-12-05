@@ -51,24 +51,6 @@ struct SigninHubApp: App {
                             }
                         }
 
-                        // 原生角标：账号数与版本，跟网页无关。
-                        // 这里显示 0 就是真没存进去；显示 1 而网页没卡片，才是渲染问题。
-                        Button { showNativeAccounts = true } label: {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(store.accounts.isEmpty ? Color.orange : Color.green)
-                                    .frame(width: 7, height: 7)
-                                Text("账号 \(store.accounts.count) · \(AppVersion.current)")
-                                    .font(.system(size: 11))
-                                    .foregroundColor(.secondary)
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(.ultraThinMaterial, in: Capsule())
-                        }
-                        .padding(.leading, 16)
-                        .padding(.bottom, 100)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     }
                 } else {
                     nativeRoot
@@ -157,21 +139,6 @@ struct SigninHubApp: App {
         ZStack(alignment: .bottomLeading) {
             ContentView(store: store)
 
-            Button { showNativeAccounts = true } label: {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(store.accounts.isEmpty ? Color.orange : Color.green)
-                        .frame(width: 7, height: 7)
-                    Text("账号 \(store.accounts.count) · \(AppVersion.current)")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(.ultraThinMaterial, in: Capsule())
-            }
-            .padding(.leading, 16)
-            .padding(.bottom, 100)
         }
         .overlay(alignment: .topTrailing) {
             Menu {
