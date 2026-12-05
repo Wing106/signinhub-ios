@@ -164,6 +164,11 @@ enum JSONHelp {
 
 /// App 版本号。每次改动功能就往上加，同时会显示在「设置 → 使用说明」底部，
 /// 用来核对手机上装的是不是最新包。
+extension Notification.Name {
+    /// 原生侧签完/改完账号后，通知外壳刷新网页
+    static let shbReloadWeb = Notification.Name("shb.reloadWeb")
+}
+
 enum AppVersion {
-    static let current = "v1.1"
+    static let current = "v1.2"
 }

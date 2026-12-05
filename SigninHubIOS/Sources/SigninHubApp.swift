@@ -101,6 +101,9 @@ struct SigninHubApp: App {
                 }
                 shell.uiAction = nil
             }
+            .onReceive(NotificationCenter.default.publisher(for: .shbReloadWeb)) { _ in
+                shell.reloadWeb()
+            }
             .onChange(of: scenePhase) { phase in
                 guard phase == .active else { return }
                 // 从 Safari 登录回来：查一次未完成的授权，成功就直接入库
@@ -116,6 +119,7 @@ struct SigninHubApp: App {
                 shell.startOnce()
                 Task { @MainActor in
                     await store.autoRunIfNeeded()
+                    await store.refreshBalances()
                     AppDelegate.scheduleRefresh()
                 }
             }

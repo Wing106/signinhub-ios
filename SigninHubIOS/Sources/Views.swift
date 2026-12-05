@@ -691,7 +691,10 @@ struct NativeAccountsView: View {
                                 ProgressView()
                             } else {
                                 Button("签到") {
-                                    Task { @MainActor in await store.checkin(account) }
+                                    Task { @MainActor in
+                                        await store.checkin(account)
+                                        NotificationCenter.default.post(name: .shbReloadWeb, object: nil)
+                                    }
                                 }
                                 .buttonStyle(.borderless)
                             }
