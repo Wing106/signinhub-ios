@@ -646,13 +646,14 @@ enum LocalAPI {
         ])
 
         // 6) 旅行
+        // 旅行：安卓版**只有状态查询**，没有领取接口（/buddy/travel/claim 是我们编的）。
+        // 它唯一的用途是「开盒前判断会不会覆盖待领礼物」，所以这里只做展示，不标可领。
         let travelIdle = travel.state.lowercased() == "idle"
         let travelReady = !travel.state.isEmpty && !travelIdle
         if travelReady { completed += 1 }
         let travelText = WorkBuddyGrowthAPI.travelHint(from: travel.detail, state: travel.state)
         rows.append([
             "code": "travel",
-            // 直接把结论写进标题：之前在 tooltip 里，手机上根本看不到
             "title": "Buddy 旅行（\(travelText)）",
             "status": travelReady ? "completed" : "in_progress",
             "current": 0,
@@ -734,12 +735,15 @@ enum LocalAPI {
             }
 
             let quota = await WorkBuddyGrowthAPI.quota(account)
-            let travel = await WorkBuddyGrowthAPI.travelStatus(account)
+            var travel = await WorkBuddyGrowthAPI.travelStatus(account)
+            if !travel.state.isEmpty, travel.state.lowercased() != "idle" {
+                // 先把旅行礼物领了；领完通常回到 idle，才能安全开盒（否则会覆盖礼物）
+                let r = await WorkBuddyGrowthAPI.claimTravel(account)
+                step(r.ok, r.msg)
+                if r.ok { travel = await WorkBuddyGrowthAPI.travelStatus(account) }
+            }
             if travel.state.lowercased() == "idle", quota.affordable > 0 {
                 let r = await WorkBuddyGrowthAPI.openBox(account, count: min(quota.affordable, 5))
-                step(r.ok, r.msg)
-            } else if !travel.state.isEmpty, travel.state.lowercased() != "idle" {
-                let r = await WorkBuddyGrowthAPI.claimTravel(account)
                 step(r.ok, r.msg)
             }
 

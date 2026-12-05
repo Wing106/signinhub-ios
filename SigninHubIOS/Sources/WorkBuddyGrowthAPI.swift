@@ -47,14 +47,55 @@ enum WorkBuddyGrowthAPI {
     // MARK: - 旅行
 
     /// 旅行状态。`idle` = 猫在家；其余值表示出行中或礼物待领。
-    /// 从旅行状态里尽量解析「什么时候回来」。
-    /// 上游只保证有 state，时间字段各家命名不一，能捞到就显示，捞不到就说"旅行中"。
+    static func travelStatus(_ a: Account) async -> (state: String, detail: [String: Any]) {
+        // 客户端 bundle 里真正调的是 `/activity/growth/buddy/info`（**没有 /v2 前缀**），
+        // 返回的 data 里带完整 buddy 信息；安卓注释里那个 /v2/.../travel/status 只是其一。
+        for path in ["/activity/growth/buddy/info", growth + "/buddy/travel/status"] {
+            let (code, obj) = await call(a, path: path)
+            if code != 200 { continue }
+            if let c = obj["code"] as? NSNumber, c.intValue != 0 { continue }
+            let data = JSONHelp.dict(obj["data"]) ?? [:]
+            if data.isEmpty { continue }
+            var state = JSONHelp.str(data["state"])
+            if state.isEmpty { state = JSONHelp.str(JSONHelp.dict(data["travel"])?["state"]) }
+            if state.isEmpty { state = JSONHelp.str(data["travel_state"]) }
+            return (state, data)
+        }
+        return ("", ["err": "接口不可用"])
+    }
+
+    /// 领回旅行带回的礼物（客户端 `claimTravelReward`，路径同样没有 /v2）
+    static func claimTravel(_ a: Account) async -> (ok: Bool, msg: String) {
+        for path in ["/activity/growth/buddy/travel/claim", growth + "/buddy/travel/claim"] {
+            let (code, obj) = await call(a, path: path, method: "POST", body: "{}")
+            if code == 404 { continue }
+            if code != 200 { return (false, "请求失败（HTTP \(code)）") }
+            if let c = obj["code"] as? NSNumber, c.intValue != 0 {
+                let msg = JSONHelp.str(obj["message"], JSONHelp.str(obj["msg"], "code=\(c.intValue)"))
+                return (false, "领取失败：\(msg)")
+            }
+            let data = JSONHelp.dict(obj["data"]) ?? [:]
+            let credit = JSONHelp.int(data["reward_credit"], 0)
+            let energy = JSONHelp.int(data["reward_energy"], 0)
+            var parts: [String] = []
+            if credit > 0 { parts.append("+\(credit) 积分") }
+            if energy > 0 { parts.append("+\(energy) 能量") }
+            return (true, parts.isEmpty ? "已领回旅行礼物" : "已领回旅行礼物 " + parts.joined(separator: " "))
+        }
+        return (false, "领取接口不可用")
+    }
+
+    /// 旅行剩余时间：能解析就给人话，解析不了就把字段名亮出来（临时诊断用）
     static func travelHint(from detail: [String: Any], state: String) -> String {
         let st = state.lowercased()
-        if state.isEmpty { return "读取失败" }
-        if st == "idle" { return "猫在家；出发要去官方客户端" }
+        if state.isEmpty { return "状态未知" }
+        if st == "idle" { return "在家（可以开盒）" }
 
-        for key in ["remain_seconds", "remaining_seconds", "left_seconds", "seconds_left", "countdown"] {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(identifier: "Asia/Shanghai")
+
+        for key in ["remain_seconds", "remaining_seconds", "left_seconds", "seconds_left", "countdown", "remainSeconds"] {
             let n = JSONHelp.int(detail[key], -1)
             if n > 0 {
                 if n >= 3600 { return "约 \(n / 3600) 小时 \((n % 3600) / 60) 分后回来" }
@@ -62,65 +103,35 @@ enum WorkBuddyGrowthAPI {
             }
         }
 
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.timeZone = TimeZone(identifier: "Asia/Shanghai")
-
-        for key in ["end_time", "ends_at", "endTime", "finish_time", "finish_at",
-                    "return_at", "return_time", "done_at", "gift_at"] {
+        for key in ["end_time", "ends_at", "endTime", "travel_end_time", "travelEndTime",
+                    "finish_time", "finish_at", "return_at", "return_time", "done_at", "expire_at"] {
             guard let raw = detail[key] else { continue }
             var date: Date?
-            if let sec = raw as? NSNumber {
-                let v = sec.doubleValue
+            if let num = raw as? NSNumber {
+                let v = num.doubleValue
                 date = Date(timeIntervalSince1970: v > 1_000_000_000_000 ? v / 1000 : v)
             } else if let text = raw as? String {
                 for pattern in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm"] {
                     fmt.dateFormat = pattern
                     if let d = fmt.date(from: text) { date = d; break }
-                    if let d = ISO8601DateFormatter().date(from: text) { date = d; break }
                 }
+                if date == nil { date = ISO8601DateFormatter().date(from: text) }
             }
             if let d = date, d > Date() {
                 fmt.dateFormat = "MM-dd HH:mm"
                 return "预计 \(fmt.string(from: d)) 回来"
             }
         }
-        // 时间字段一个都没命中：把真实的字段名暴露出来，方便一次性对齐
+
         var keys = Array(detail.keys)
         for value in detail.values {
-            if let nested = value as? [String: Any] {
-                keys += Array(nested.keys)
-            }
+            if let nested = value as? [String: Any] { keys += Array(nested.keys) }
         }
         let unique = Array(Set(keys)).sorted()
-        let brief = unique.isEmpty ? "" : "（字段：" + unique.joined(separator: ",") + "）"
-        return "旅行中" + brief
-    }
-
-    static func travelStatus(_ a: Account) async -> (state: String, detail: [String: Any]) {
-        let (code, obj) = await call(a, path: growth + "/buddy/travel/status")
-        guard code == 200 else { return ("", ["err": "HTTP \(code)"]) }
-        let data = JSONHelp.dict(obj["data"]) ?? [:]
-        return (JSONHelp.str(data["state"]), data)
+        return "旅行中" + (unique.isEmpty ? "" : "（字段：" + unique.prefix(8).joined(separator: ",") + "）")
     }
 
     /// 领取旅行带回的礼物（客户端里的 claimTravelReward）
-    static func claimTravel(_ a: Account) async -> (ok: Bool, msg: String) {
-        let (code, obj) = await call(a, path: growth + "/buddy/travel/claim", method: "POST", body: "{}")
-        if code != 200 { return (false, "请求失败（HTTP \(code)）") }
-        if let c = obj["code"] as? NSNumber, c.intValue != 0 {
-            let msg = JSONHelp.str(obj["message"], JSONHelp.str(obj["msg"], "code=\(c.intValue)"))
-            return (false, "领取失败：\(msg)")
-        }
-        let data = JSONHelp.dict(obj["data"])
-        let credit = JSONHelp.int(data?["reward_credit"], 0)
-        let energy = JSONHelp.int(data?["reward_energy"], 0)
-        var parts: [String] = []
-        if credit > 0 { parts.append("+\(credit) 积分") }
-        if energy > 0 { parts.append("+\(energy) 能量") }
-        return (true, parts.isEmpty ? "已领取旅行礼物" : "已领取旅行礼物 " + parts.joined(separator: " "))
-    }
-
     // MARK: - 盲盒
 
     static func quota(_ a: Account) async -> (balance: Int, cost: Int, affordable: Int) {
