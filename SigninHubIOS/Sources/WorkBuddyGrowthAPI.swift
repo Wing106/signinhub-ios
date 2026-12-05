@@ -50,18 +50,30 @@ enum WorkBuddyGrowthAPI {
     static func travelStatus(_ a: Account) async -> (state: String, detail: [String: Any]) {
         // 客户端 bundle 里真正调的是 `/activity/growth/buddy/info`（**没有 /v2 前缀**），
         // 返回的 data 里带完整 buddy 信息；安卓注释里那个 /v2/.../travel/status 只是其一。
+        var fallback: [String: Any] = [:]
         for path in ["/activity/growth/buddy/info", growth + "/buddy/travel/status"] {
             let (code, obj) = await call(a, path: path)
             if code != 200 { continue }
             if let c = obj["code"] as? NSNumber, c.intValue != 0 { continue }
             let data = JSONHelp.dict(obj["data"]) ?? [:]
             if data.isEmpty { continue }
+            if fallback.isEmpty { fallback = data }
+
             var state = JSONHelp.str(data["state"])
             if state.isEmpty { state = JSONHelp.str(JSONHelp.dict(data["travel"])?["state"]) }
             if state.isEmpty { state = JSONHelp.str(data["travel_state"]) }
+            if state.isEmpty { state = JSONHelp.str(JSONHelp.dict(data["buddy"])?["state"]) }
+            if state.isEmpty {
+                // 有些接口不给 state，只给布尔
+                if let going = data["traveling"] as? Bool, going { state = "traveling" }
+                if let going = data["is_traveling"] as? Bool, going { state = "traveling" }
+                if let st = data["status"] as? String, !st.isEmpty { state = st }
+            }
+            // 关键：这个路径没拿到 state 就继续试下一条，不要提前 return
+            if state.isEmpty { continue }
             return (state, data)
         }
-        return ("", ["err": "接口不可用"])
+        return ("", fallback.isEmpty ? ["err": "接口不可用"] : fallback)
     }
 
     /// 领回旅行带回的礼物（客户端 `claimTravelReward`，路径同样没有 /v2）

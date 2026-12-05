@@ -169,16 +169,22 @@ extension Account {
     /// 这种就直接显示「尾号 1234」，比一长串数字可读。
     var displayTitle: String {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        if !trimmed.isEmpty, !Account.looksLikeId(trimmed) { return trimmed }
+        if trimmed.hasPrefix("尾号") { return trimmed }          // 已经是掩码，别再包一层
+        if !trimmed.isEmpty,
+           trimmed != uid,
+           !Account.looksLikeId(trimmed),
+           trimmed.count <= 14 { return trimmed }
         if !uid.isEmpty { return "尾号 " + String(uid.suffix(4)) }
-        return trimmed.isEmpty ? platform.title : trimmed
+        return trimmed.isEmpty ? platform.title : String(trimmed.prefix(14))
     }
 
-    /// 纯数字 / uuid / 长哈希 —— 这类当编号处理
+    /// 纯数字 / uuid / 长哈希 / 带前缀的账号串 —— 一律当编号处理
     static func looksLikeId(_ text: String) -> Bool {
         let digits = text.filter { $0.isNumber }.count
-        if text.count >= 12, digits >= text.count - 2 { return true }
-        if text.contains("-"), text.count >= 16 { return true }
+        if text.count >= 10, digits >= text.count / 2 { return true }   // 数字占比过半
+        if text.contains("-"), text.count >= 16 { return true }         // uuid
+        if text.count >= 20 { return true }                             // 超长哈希
+        if text.hasPrefix("u_") || text.hasPrefix("uid") { return true }
         return false
     }
 }
@@ -189,5 +195,5 @@ extension Notification.Name {
 }
 
 enum AppVersion {
-    static let current = "v2.5"
+    static let current = "v2.6"
 }

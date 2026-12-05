@@ -3426,6 +3426,25 @@
   let assetsPainted = false;
   let assetsReal = false;
 
+  // 多账号提示：资产卡默认只画主账号，双击才进「同平台全部账号」宫格
+  function ensureAssetHint() {
+    const grid = $("#assetGrid");
+    if (!grid) { return; }
+    const provs = (state.status && state.status.providers) || [];
+    const multi = provs.filter((p) => p && Array.isArray(p.accounts) && p.accounts.length > 1);
+    let el = $("#assetHint");
+    if (!multi.length) { if (el && el.parentNode) { el.parentNode.removeChild(el); } return; }
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "assetHint";
+      el.className = "muted small";
+      el.style.cssText = "margin:8px 4px 0";
+      if (grid.parentNode) { grid.parentNode.insertBefore(el, grid.nextSibling); }
+    }
+    el.textContent = "双击资产卡查看该平台全部账号（" +
+      multi.map((p) => (p.label || p.key) + " " + p.accounts.length + " 个").join("、") + "）";
+  }
+
   function renderAssets(a) {
     const grid = $("#assetGrid");
     const st = $("#assetState");
@@ -3814,6 +3833,7 @@
       requestAnimationFrame(() => safe(refreshProgress, "progress"));
       try { $("#streakNum").textContent = st.streak != null ? st.streak : 0; } catch (_) {}
       safe(renderWeek, "week");
+      safe(ensureAssetHint, "assetHint");
       safe(renderCalHero, "calHero");
 
       state.config = await pConfig;
