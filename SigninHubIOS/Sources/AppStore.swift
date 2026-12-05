@@ -98,6 +98,24 @@ final class AppStore: ObservableObject, @unchecked Sendable {
             accounts.append(account)
         }
         saveAccounts()
+        // 登录后立刻补一次昵称/手机号（不阻塞保存）
+        Task { await self.refreshNicknames() }
+    }
+
+    /// 补昵称/手机号：插件 OAuth 只给 uid，`/v2/accounts` 才有 nickname / phoneNumber。
+    /// 登录后与每次启动各跑一次，拿到就写进账号表（界面显示「尾号 1234」）。
+    func refreshNicknames() async {
+        for account in accounts where account.platform == .workbuddy && account.nickname.isEmpty {
+            guard let info = await WorkBuddyAPI.fetchProfile(account) else { continue }
+            let nick = info.nickname.isEmpty ? info.phone : info.nickname
+            if nick.isEmpty { continue }
+            await MainActor.run {
+                if let idx = self.accounts.firstIndex(where: { $0.id == account.id }) {
+                    self.accounts[idx].nickname = nick
+                    self.saveAccounts()
+                }
+            }
+        }
     }
 
     /// 供网页侧（LocalAPI）回写余额用

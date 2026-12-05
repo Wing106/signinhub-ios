@@ -136,6 +136,7 @@ struct SigninHubApp: App {
                 Task { @MainActor in
                     await store.autoRunIfNeeded()
                     await store.refreshBalances()
+                    await store.refreshNicknames()
                     AppDelegate.scheduleRefresh()
                 }
             }

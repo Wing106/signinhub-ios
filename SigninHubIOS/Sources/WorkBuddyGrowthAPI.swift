@@ -115,7 +115,8 @@ enum WorkBuddyGrowthAPI {
             }
         }
 
-        for key in ["end_time", "ends_at", "endTime", "travel_end_time", "travelEndTime",
+        for key in ["arrive_at", "arriveAt", "arrival_time", "depart_at", "departAt", "start_at",
+                    "end_time", "ends_at", "endTime", "travel_end_time", "travelEndTime",
                     "finish_time", "finish_at", "return_at", "return_time", "done_at", "expire_at"] {
             guard let raw = detail[key] else { continue }
             var date: Date?

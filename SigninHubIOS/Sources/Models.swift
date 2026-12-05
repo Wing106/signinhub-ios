@@ -51,6 +51,8 @@ struct Account: Identifiable, Codable, Equatable {
     var accessToken: String = ""
     /// WorkBuddy 的续期凭据（插件 OAuth 登录时一起下发）
     var refreshToken: String = ""
+    /// 昵称/手机号（来自 /v2/accounts，登录后补一次；没有就是空）
+    var nickname: String = ""
 
     // 华为码道 / 百度搭子：整串 Cookie
     var cookie: String = ""
@@ -67,6 +69,7 @@ struct Account: Identifiable, Codable, Equatable {
         global = (try? c.decodeIfPresent(Bool.self, forKey: .global)) ?? false
         accessToken = (try? c.decodeIfPresent(String.self, forKey: .accessToken)) ?? ""
         refreshToken = (try? c.decodeIfPresent(String.self, forKey: .refreshToken)) ?? ""
+        nickname = (try? c.decodeIfPresent(String.self, forKey: .nickname)) ?? ""
         cookie = (try? c.decodeIfPresent(String.self, forKey: .cookie)) ?? ""
     }
 
@@ -78,6 +81,7 @@ struct Account: Identifiable, Codable, Equatable {
          global: Bool = false,
          accessToken: String = "",
          refreshToken: String = "",
+         nickname: String = "",
          cookie: String = "") {
         self.platform = platform
         self.name = name
@@ -87,6 +91,7 @@ struct Account: Identifiable, Codable, Equatable {
         self.global = global
         self.accessToken = accessToken
         self.refreshToken = refreshToken
+        self.nickname = nickname
         self.cookie = cookie
     }
 }
@@ -168,6 +173,8 @@ extension Account {
     /// 界面上显示的名字。OAuth 拿不到昵称时 name 会是一串编号，
     /// 这种就直接显示「尾号 1234」，比一长串数字可读。
     var displayTitle: String {
+        let nick = nickname.trimmingCharacters(in: .whitespaces)
+        if !nick.isEmpty { return nick }          // 昵称/手机号（/v2/accounts 来的）
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("尾号") { return trimmed }          // 已经是掩码，别再包一层
         if !trimmed.isEmpty,
@@ -195,5 +202,5 @@ extension Notification.Name {
 }
 
 enum AppVersion {
-    static let current = "v2.6"
+    static let current = "v2.7"
 }

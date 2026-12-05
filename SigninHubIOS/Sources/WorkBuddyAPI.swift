@@ -273,6 +273,47 @@ enum WorkBuddyAPI {
 
     static func round2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
 
+    // MARK: - 账号资料（昵称 / 手机号）
+
+    /// `GET /v2/accounts` → data.data.accounts[]，里面带 nickname / phoneNumber。
+    /// 插件 OAuth 只给 uid，手机号只能从这里拿。
+    static func fetchProfile(_ a: Account) async -> (nickname: String, phone: String)? {
+        let url = base(a) + "/v2/accounts"
+        var req = URLRequest(url: URL(string: url)!)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 20
+        req.setValue("Bearer " + a.accessToken, forHTTPHeaderField: "Authorization")
+        req.setValue("WorkBuddy/5.5.6 WorkBuddy/5.5.6 CLI/2.137.1", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if !a.domain.isEmpty {
+            req.setValue(a.domain, forHTTPHeaderField: "X-Domain")
+        }
+        if !a.uid.isEmpty { req.setValue(a.uid, forHTTPHeaderField: "X-User-Id") }
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            guard let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            let outer = JSONHelp.dict(raw["data"]) ?? [:]
+            let inner = JSONHelp.dict(outer["data"]) ?? outer
+            let list = JSONHelp.arr(inner["accounts"])
+            if list.isEmpty { return nil }
+
+            // 优先匹配 uid，其次取第一条
+            let hit = list.first { JSONHelp.str($0["uid"]) == a.uid } ?? list[0]
+            var nick = JSONHelp.str(hit["nickname"])
+            if nick.isEmpty { nick = JSONHelp.str(hit["nickName"]) }
+            var phone = JSONHelp.str(hit["phoneNumber"])
+            if phone.isEmpty { phone = JSONHelp.str(hit["phone_number"]) }
+            if phone.isEmpty { phone = JSONHelp.str(hit["maskedPhone"]) }
+            if phone.isEmpty { phone = JSONHelp.str(hit["phone"]) }
+            if nick.isEmpty && phone.isEmpty { return nil }
+            return (nick, phone)
+        } catch {
+            return nil
+        }
+    }
+
     // MARK: - 续期
 
     /// 用 refreshToken 换新的 accessToken（移植自 `AuthHelpers.refresh`）。
