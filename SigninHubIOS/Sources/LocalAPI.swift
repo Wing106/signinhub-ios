@@ -185,7 +185,7 @@ enum LocalAPI {
                 "mode": mode(platform),
                 "dry_run": false,
                 "ready": ready,
-                "issues": ready ? [String]() : ["未登录：点右上角 + 添加账号"],
+                "issues": ready ? [String]() : ["未登录：点这张卡上的「登录」，或到 设置 → 账号管理"],
                 "status": main?["status"] ?? "idle",
                 "message": message,
                 "points": main?["points"] ?? "",

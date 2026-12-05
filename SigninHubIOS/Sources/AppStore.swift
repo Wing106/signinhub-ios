@@ -163,7 +163,7 @@ final class AppStore: ObservableObject, @unchecked Sendable {
             outcome = await PlatformAPI.checkin(acc)
         }
 
-        let displayName = account.name.isEmpty ? account.platform.title : account.name
+        let displayName = account.displayTitle
 
         await MainActor.run {
             running.remove(account.id)
