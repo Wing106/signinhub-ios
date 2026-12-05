@@ -63,6 +63,9 @@ enum LocalAPI {
             let k = String(x.dropFirst("/api/test/".count))
             return json(await checkinOnePayload(platformKey: k))
 
+        case ("POST", "/api/refresh_totals"):
+            return json(await refreshTotalsPayload())
+
         case ("GET", "/api/logs"):
             return json(logsPayload())
 
@@ -335,6 +338,18 @@ enum LocalAPI {
                     "message": r.message, "points": r.gained, "time": f.string(from: r.date)]
         }
         return ["ok": true, "logs": Array(rows)]
+    }
+
+    /// 下拉刷新余额：网页会 POST 这个（默认 90 秒超时），之前没实现导致「刷新失败」。
+    static func refreshTotalsPayload() async -> [String: Any] {
+        await AppStore.shared.refreshBalances()
+        var totals: [String: Any] = [:]
+        for platform in Platform.allCases {
+            let list = AppStore.shared.accounts.filter { $0.platform == platform }
+            guard let main = list.first, let value = AppStore.shared.balances[main.id] else { continue }
+            totals[key(platform)] = value
+        }
+        return ["ok": true, "totals": totals]
     }
 
     /// 记录里存的是中文平台名，统计要按 provider key 归并

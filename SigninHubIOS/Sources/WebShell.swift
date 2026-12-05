@@ -282,6 +282,20 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
           el.className = 'muted small';
           el.style.cssText = 'margin:16px 4px 6px;opacity:.75';
           el.textContent = 'iOS 版 ' + v;
+          // 右下角 ＋ 已删除，界面切换挪到这里（设置 → 使用说明 底部）
+          var bar = document.createElement('div');
+          bar.style.cssText = 'margin-top:8px;display:flex;gap:14px';
+          [['native', '原生界面'], ['lite', '简版界面'], ['full', '原版界面']].forEach(function (pair) {
+            var a = document.createElement('a');
+            a.href = 'javascript:void(0)';
+            a.textContent = pair[1];
+            a.style.cssText = 'font-size:12px;color:#4c8dff';
+            a.onclick = function () {
+              try { window.webkit.messageHandlers.shb.postMessage({ ui: 'switchMode', arg: pair[0] }); } catch (e) {}
+            };
+            bar.appendChild(a);
+          });
+          el.appendChild(bar);
           // 顺带显示账号数：登录后如果这里是 0，说明凭据没存进去（原生侧问题）；
           // 如果 >0 但界面没卡片，才是网页渲染问题。
           fetch('/api/wb_accounts').then(function (r) { return r.json(); }).then(function (d) {

@@ -24,33 +24,6 @@ struct SigninHubApp: App {
                     ZStack(alignment: .bottomTrailing) {
                         WebShellContainer(shell: shell)
 
-                        // 保底入口：网页那边要是没渲染出登录按钮（配置页接口异常等），
-                        // 这个原生悬浮按钮始终能进登录页。
-                        Button {
-                            pendingPlatform = .workbuddy
-                            showAddAccount = true
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundColor(.white)
-                                .frame(width: 46, height: 46)
-                                .background(Color.accentColor)
-                                .clipShape(Circle())
-                                .shadow(color: .black.opacity(0.25), radius: 6, x: 0, y: 3)
-                        }
-                        .padding(.trailing, 18)
-                        .padding(.bottom, 92)
-                        .contextMenu {
-                            ForEach(UIMode.allCases, id: \.self) { mode in
-                                Button(mode.rawValue) {
-                                    uiMode = mode
-                                    if mode != .native {
-                                        shell.load(page: mode == .webLite ? "index-lite.html" : "index.html")
-                                    }
-                                }
-                            }
-                        }
-
                     }
                 } else {
                     nativeRoot
@@ -96,6 +69,16 @@ struct SigninHubApp: App {
                 if action == "login" || action == "accounts" {
                     pendingPlatform = SigninHubApp.platform(from: arg)
                     showAddAccount = true
+                } else if action == "switchMode" {
+                    switch arg {
+                    case "native": uiMode = .native
+                    case "lite":
+                        uiMode = .webLite
+                        shell.load(page: "index-lite.html")
+                    default:
+                        uiMode = .webFull
+                        shell.load(page: "index.html")
+                    }
                 }
                 shell.uiAction = nil
             }
