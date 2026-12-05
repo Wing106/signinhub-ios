@@ -180,8 +180,13 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// 保存账号后强制刷新：reload() 之外再补一次 JS 侧的 location.reload()，
     /// 因为自定义 scheme 下有时 reload() 不重建 DOM，页面停在旧数据上。
     func reloadWeb() {
-        webView.reload()
-        webView.evaluateJavaScript("try{location.reload()}catch(e){}", completionHandler: nil)
+        // 直接重新发起一次导航（不是 reload()）：自定义 scheme 下 reload 会复用旧文档，
+        // 页面里的 state 与 DOM 都不重建，表现就是「明明存了账号，界面还是旧的」。
+        if let url = URL(string: "shb://local/index.html") {
+            webView.load(URLRequest(url: url))
+        } else {
+            webView.reload()
+        }
     }
 
     // 网页里的 target="_blank"（捐赠页、协议页等）改为当前 WebView 打开

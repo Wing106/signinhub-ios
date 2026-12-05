@@ -35,6 +35,23 @@ struct SigninHubApp: App {
                         }
                         .padding(.trailing, 18)
                         .padding(.bottom, 92)
+
+                        // 原生角标：账号数与版本，跟网页无关。
+                        // 这里显示 0 就是真没存进去；显示 1 而网页没卡片，才是渲染问题。
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(store.accounts.isEmpty ? Color.orange : Color.green)
+                                .frame(width: 7, height: 7)
+                            Text("账号 \(store.accounts.count) · \(AppVersion.current)")
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.leading, 16)
+                        .padding(.bottom, 100)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     }
                 }
             }
@@ -51,8 +68,12 @@ struct SigninHubApp: App {
                     } else {
                         cred = "⚠️ 凭据为空"
                     }
-                    savedNotice = "已保存 \(account.platform.title)：\(cred)\n当前账号共 \(store.accounts.count) 个"
+                    let text = "已保存 \(account.platform.title)：\(cred)\n当前账号共 \(store.accounts.count) 个"
                     shell.reloadWeb()
+                    // 弹窗要等 sheet 关闭动画结束再出，否则会被系统直接吞掉
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                        savedNotice = text
+                    }
                 }
             }
             .alert("保存结果", isPresented: Binding(
