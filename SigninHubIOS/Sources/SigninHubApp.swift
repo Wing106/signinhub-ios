@@ -10,13 +10,12 @@ struct SigninHubApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var savedNotice: String?
     @State private var showNativeAccounts = false
+    @State private var showWebUI = false
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if shell.failed {
-                    nativeFallback
-                } else {
+                if showWebUI && !shell.failed {
                     ZStack(alignment: .bottomTrailing) {
                         WebShellContainer(shell: shell)
 
@@ -132,6 +131,43 @@ struct SigninHubApp: App {
         case "huawei": return .huawei
         case "qianfan", "dumate", "baidu": return .dumate
         default: return .workbuddy
+        }
+    }
+
+    /// 默认界面：原生（已验证可用；网页壳在「关于」里可切换）
+    private var nativeRoot: some View {
+        ZStack(alignment: .bottomTrailing) {
+            ContentView(store: store)
+
+            Button { showNativeAccounts = true } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(store.accounts.isEmpty ? Color.orange : Color.green)
+                        .frame(width: 7, height: 7)
+                    Text("账号 \(store.accounts.count) · \(AppVersion.current)")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            .padding(.leading, 16)
+            .padding(.bottom, 100)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        }
+        .overlay(alignment: .topTrailing) {
+            Menu {
+                Button(showWebUI ? "切回原生界面" : "打开网页界面（实验）") {
+                    showWebUI.toggle()
+                    if showWebUI { shell.startOnce() }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 20))
+                    .foregroundColor(.secondary)
+                    .padding(12)
+            }
         }
     }
 

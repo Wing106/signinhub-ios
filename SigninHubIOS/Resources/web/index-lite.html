@@ -227,6 +227,9 @@
       api("/api/growth").catch(function () { return null; }),
       api("/api/ping").catch(function () { return null; })
     ]).then(function (r) {
+      diag("shim=" + (window.__shbInstalled ? "1" : "0") +
+           " bridge=" + ((window.webkit && window.webkit.messageHandlers &&
+                          window.webkit.messageHandlers.shb) ? "1" : "0"));
       diag("ping=" + (r[3] ? "ok" : "fail"));
       diag("status=" + (r[0] ? ((r[0].providers || []).length + "P") : "fail"));
       diag("acct=" + (r[1] && r[1].list ? r[1].list.length : "fail"));
