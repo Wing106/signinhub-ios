@@ -45,7 +45,8 @@ struct AccountListView: View {
                 AccountRow(store: store, account: account)
             }
             .onDelete { offsets in
-                for index in offsets {
+                // 必须倒序删：正序删掉前面的元素后，后面的 index 会越界/错位
+                for index in offsets.sorted(by: >) {
                     store.remove(id: store.accounts[index].id)
                 }
             }
@@ -713,7 +714,9 @@ struct NativeAccountsView: View {
                     .padding(.vertical, 2)
                 }
                 .onDelete { offsets in
-                    for index in offsets { store.remove(id: store.accounts[index].id) }
+                    for index in offsets.sorted(by: >) {
+                        store.remove(id: store.accounts[index].id)
+                    }
                 }
             }
             .navigationTitle("账号 \(store.accounts.count) 个")

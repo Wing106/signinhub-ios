@@ -43,7 +43,7 @@ final class AppStore: ObservableObject, @unchecked Sendable {
         var out: [Account] = []
         for account in list {
             let dup = out.firstIndex { existing in
-                guard existing.platform == account.platform else { return false }
+                guard existing.platform == account.platform, existing.global == account.global else { return false }
                 if !account.uid.isEmpty, existing.uid == account.uid { return true }
                 if !account.accessToken.isEmpty, existing.accessToken == account.accessToken { return true }
                 if !account.cookie.isEmpty, existing.cookie == account.cookie { return true }
@@ -84,7 +84,7 @@ final class AppStore: ObservableObject, @unchecked Sendable {
         // 同一个账号反复登录只保留一条：否则会堆出一堆重复卡片
         // 判重口径与安卓一致 —— 优先 uid，其次 token / cookie
         let dup = accounts.firstIndex { existing in
-            guard existing.platform == account.platform else { return false }
+            guard existing.platform == account.platform, existing.global == account.global else { return false }
             if !account.uid.isEmpty, existing.uid == account.uid { return true }
             if !account.accessToken.isEmpty, existing.accessToken == account.accessToken { return true }
             if !account.cookie.isEmpty, existing.cookie == account.cookie { return true }

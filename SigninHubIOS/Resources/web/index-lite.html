@@ -181,7 +181,9 @@
       el.innerHTML =
         '<div class="row">' +
           '<h2 class="grow">' + (LABEL[p.key] || p.key) + '</h2>' +
-          '<span class="badge ' + (ready ? "ok" : "bad") + '">' + (ready ? "就绪" : "未登录") + '</span>' +
+          '<span class="badge ' + (ready ? "ok" : "bad") + '">' +
+            (ready ? (accts.length > 1 ? ("就绪 · " + accts.length + " 个账号") : "就绪") : "未登录") +
+          '</span>' +
         '</div>' +
         '<div class="row" style="margin-top:8px">' +
           '<span class="muted grow">余额 ' + fmt(total) + '</span>' +
