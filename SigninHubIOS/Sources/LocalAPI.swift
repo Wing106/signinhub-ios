@@ -649,16 +649,18 @@ enum LocalAPI {
         let travelIdle = travel.state.lowercased() == "idle"
         let travelReady = !travel.state.isEmpty && !travelIdle
         if travelReady { completed += 1 }
+        let travelText = WorkBuddyGrowthAPI.travelHint(from: travel.detail, state: travel.state)
         rows.append([
             "code": "travel",
-            "title": "Buddy 旅行" + (travel.state.isEmpty ? "" : "（\(travel.state)）"),
+            // 直接把结论写进标题：之前在 tooltip 里，手机上根本看不到
+            "title": "Buddy 旅行（\(travelText)）",
             "status": travelReady ? "completed" : "in_progress",
             "current": 0,
             "target": 0,
             "reward": 0,
             "can_claim": travelReady,
             "not_auto": false,
-            "hint": WorkBuddyGrowthAPI.travelHint(from: travel.detail, state: travel.state),
+            "hint": travelText,
         ])
 
         return [

@@ -85,7 +85,16 @@ enum WorkBuddyGrowthAPI {
                 return "预计 \(fmt.string(from: d)) 回来"
             }
         }
-        return "旅行中"
+        // 时间字段一个都没命中：把真实的字段名暴露出来，方便一次性对齐
+        var keys = Array(detail.keys)
+        for value in detail.values {
+            if let nested = value as? [String: Any] {
+                keys += Array(nested.keys)
+            }
+        }
+        let unique = Array(Set(keys)).sorted()
+        let brief = unique.isEmpty ? "" : "（字段：" + unique.joined(separator: ",") + "）"
+        return "旅行中" + brief
     }
 
     static func travelStatus(_ a: Account) async -> (state: String, detail: [String: Any]) {
