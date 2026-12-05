@@ -170,5 +170,5 @@ extension Notification.Name {
 }
 
 enum AppVersion {
-    static let current = "v1.6"
+    static let current = "v1.7"
 }

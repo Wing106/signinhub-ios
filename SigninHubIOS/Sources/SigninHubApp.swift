@@ -55,6 +55,8 @@ struct SigninHubApp: App {
                         .padding(.bottom, 100)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     }
+                } else {
+                    nativeRoot
                 }
             }
             .sheet(isPresented: $showAddAccount, onDismiss: {
@@ -136,7 +138,7 @@ struct SigninHubApp: App {
 
     /// 默认界面：原生（已验证可用；网页壳在「关于」里可切换）
     private var nativeRoot: some View {
-        ZStack(alignment: .bottomTrailing) {
+        ZStack(alignment: .bottomLeading) {
             ContentView(store: store)
 
             Button { showNativeAccounts = true } label: {
@@ -154,7 +156,6 @@ struct SigninHubApp: App {
             }
             .padding(.leading, 16)
             .padding(.bottom, 100)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         }
         .overlay(alignment: .topTrailing) {
             Menu {
