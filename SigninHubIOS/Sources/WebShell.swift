@@ -278,8 +278,15 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
           // 如果 >0 但界面没卡片，才是网页渲染问题。
           fetch('/api/wb_accounts').then(function (r) { return r.json(); }).then(function (d) {
             if (d && Array.isArray(d.list)) {
-              el.textContent = 'iOS 版 ' + v + ' · WorkBuddy 账号 ' + d.list.length + ' 个';
+              el.textContent = 'iOS 版 ' + v + ' · 账号 ' + d.list.length;
             }
+          }).catch(function () {});
+          // 再补一句状态诊断：P=平台数，R=其中就绪数。
+          // 卡片显示「未配置」而这里 R>=1，就是渲染问题；R=0 才是数据问题。
+          fetch('/api/status').then(function (r) { return r.json(); }).then(function (d) {
+            var ps = (d && d.providers) || [];
+            var ready = ps.filter(function (p) { return p.ready; }).length;
+            el.textContent += ' · P' + ps.length + ' R' + ready;
           }).catch(function () {});
           box.parentNode.appendChild(el);
         }

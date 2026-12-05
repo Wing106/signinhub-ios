@@ -227,7 +227,7 @@ enum LocalAPI {
             "crypto_ok": true,
             "creds_lost": false,
             "scheduler": ["enabled": false, "times": [String](), "jitter_min": 0, "timezone_offset_hours": 8],
-            "assets": [[String: Any]](),
+            "assets": ["ok": false] as [String: Any],
             "notify": ["enabled": false, "kind": "", "configured": false],
         ]
     }

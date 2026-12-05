@@ -3802,12 +3802,17 @@
       state.status = st;
       setConn(true);
       $("#dayLabel").textContent = "今日 " + st.day;
-      renderStack();
-      ringShown = 0; $("#ringNum").textContent = "0";
-      requestAnimationFrame(() => refreshProgress());
-      $("#streakNum").textContent = st.streak != null ? st.streak : 0;
-      renderWeek();
-      renderCalHero();
+      // iOS 版：每个渲染各自 try/catch。任何一个字段不符合预期时，
+      // 只会让那一块不刷新，不会把同一轮里的卡片一起带走（之前就是这个毛病）。
+      function safe(fn, tag) {
+        try { fn(); } catch (e) { console.warn("[render] " + tag + " failed:", e); }
+      }
+      safe(renderStack, "stack");
+      ringShown = 0; try { $("#ringNum").textContent = "0"; } catch (_) {}
+      requestAnimationFrame(() => safe(refreshProgress, "progress"));
+      try { $("#streakNum").textContent = st.streak != null ? st.streak : 0; } catch (_) {}
+      safe(renderWeek, "week");
+      safe(renderCalHero, "calHero");
 
       state.config = await pConfig;
       if (stale()) return false;
