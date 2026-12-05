@@ -81,11 +81,25 @@
 
 <div class="card">
   <div class="muted" id="verLine"></div>
+  <div class="muted" id="diag" style="margin-top:6px;color:#ff9f9f;word-break:break-all">自检：等待…</div>
 </div>
 
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
+
+  // 自检：把每一步的结果/报错直接印在页面上，方便截图定位
+  var DIAG = [];
+  function diag(msg) {
+    DIAG.push(msg);
+    var el = $("diag");
+    if (el) { el.textContent = "自检：" + DIAG.join(" · "); }
+  }
+  window.onerror = function (m, src, line) { diag("ERR " + m + "@" + line); };
+  window.addEventListener("unhandledrejection", function (e) {
+    var r = e && e.reason;
+    diag("REJ " + ((r && (r.message || r)) || "unknown"));
+  });
 
   function api(path, opts) {
     return fetch(path, opts || {}).then(function (r) { return r.json(); });
@@ -213,6 +227,10 @@
       api("/api/growth").catch(function () { return null; }),
       api("/api/ping").catch(function () { return null; })
     ]).then(function (r) {
+      diag("ping=" + (r[3] ? "ok" : "fail"));
+      diag("status=" + (r[0] ? ((r[0].providers || []).length + "P") : "fail"));
+      diag("acct=" + (r[1] && r[1].list ? r[1].list.length : "fail"));
+      diag("growth=" + (r[2] && r[2].ok ? "ok" : "no"));
       if (r[0]) { paintStatus(r[0]); }
       paintAccounts(r[1]);
       paintGrowth(r[2]);
