@@ -42,6 +42,9 @@
   .acct:first-of-type{border-top:0}
   .dot{width:8px;height:8px;border-radius:50%;background:var(--sub);flex:none}
   .dot.ok{background:var(--ok)}
+  .dot.bad{background:var(--bad)}
+  .tag.ok{color:var(--ok);background:rgba(55,214,122,.15)}
+  .tag.fail{color:var(--bad);background:rgba(255,95,109,.15)}
   .empty{color:var(--sub);font-size:13px;padding:6px 0}
 </style>
 </head>
@@ -170,32 +173,50 @@
     var ps = (st.providers || []).filter(function (p) { return ORDER.indexOf(p.key) >= 0; });
     var box = $("platforms");
     box.innerHTML = "";
+
     ps.forEach(function (p) {
-      var accts = Array.isArray(p.accounts) ? p.accounts : [];
+      var accts = (Array.isArray(p.accounts) && p.accounts.length) ? p.accounts : [null];
       var ready = !!p.ready;
-      var total = (accts[0] && accts[0].total_points != null) ? accts[0].total_points : null;
-      var stt = (accts[0] && accts[0].status) || p.status || "idle";
-      var msg = (accts[0] && accts[0].message) || p.message || "";
+      var anyFail = accts.some(function (a) { return a && a.status === "fail"; });
+      var badgeCls = anyFail ? "bad" : (ready ? "ok" : "bad");
+      var badgeTxt = anyFail ? "有失败" : (ready ? (accts.length > 1 ? ("就绪 · " + accts.length + " 个账号") : "就绪") : "未登录");
+
+      // 每个账号一行：第二个号失败时必须能直接看见（不能只显示第一个号）
+      var rows = accts.map(function (a, i) {
+        var stt = a ? (a.status || "idle") : "idle";
+        var fail = stt === "fail";
+        var done = stt === "success" || stt === "already";
+        var name = a ? (a.label || ("账号 " + (i + 1))) : ("账号 " + (i + 1));
+        var uid = a && a.uid ? (" · " + a.uid.slice(-6)) : "";
+        var total = a && a.total_points != null ? a.total_points : null;
+        var line =
+          '<div class="acct">' +
+            '<span class="dot ' + (fail ? "bad" : (done ? "ok" : "")) + '"></span>' +
+            '<span class="grow">' + esc(name) + '<span class="muted">' + esc(uid) + '</span></span>' +
+            '<span class="muted" style="min-width:56px;text-align:right">' + fmt(total) + '</span>' +
+            '<span class="tag ' + (fail ? "fail" : (done ? "ok" : "todo")) + '">' + statusText(stt) + '</span>' +
+          '</div>';
+        if (fail && a && a.message) {
+          line += '<div class="msg" style="color:#ff8f8f">' + esc(a.message) + '</div>';
+        }
+        return line;
+      }).join("");
+
       var el = document.createElement("div");
       el.className = "card";
       el.innerHTML =
         '<div class="row">' +
           '<h2 class="grow">' + (LABEL[p.key] || p.key) + '</h2>' +
-          '<span class="badge ' + (ready ? "ok" : "bad") + '">' +
-            (ready ? (accts.length > 1 ? ("就绪 · " + accts.length + " 个账号") : "就绪") : "未登录") +
-          '</span>' +
+          '<span class="badge ' + badgeCls + '">' + badgeTxt + '</span>' +
         '</div>' +
-        '<div class="row" style="margin-top:8px">' +
-          '<span class="muted grow">余额 ' + fmt(total) + '</span>' +
-          '<span class="muted">' + statusText(stt) + '</span>' +
-        '</div>' +
-        (msg ? '<div class="msg">' + esc(msg) + '</div>' : '') +
+        '<div style="margin-top:6px">' + rows + '</div>' +
         '<div class="btn-row">' +
           '<button data-login="' + p.key + '" class="ghost">' + (ready ? "追加账号" : "登录") + '</button>' +
-          '<button data-checkin="' + p.key + '"' + (ready ? "" : " disabled") + '>签到</button>' +
+          '<button data-checkin="' + p.key + '"' + (ready ? "" : " disabled") + '>全部签到</button>' +
         '</div>';
       box.appendChild(el);
     });
+
     box.querySelectorAll("[data-login]").forEach(function (b) {
       b.addEventListener("click", function () { openLogin(b.getAttribute("data-login")); });
     });

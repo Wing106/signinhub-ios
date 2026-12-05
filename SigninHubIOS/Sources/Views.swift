@@ -89,6 +89,11 @@ struct AccountRow: View {
     let account: Account
     @State private var showingGrowth = false
 
+    /// 多账号时，第二个号失败了要能一眼看出：结果文字里带这些词就标红
+    static func looksFailed(_ text: String) -> Bool {
+        ["失败", "错误", "拒绝", "异常", "过期", "未授权"].contains { text.contains($0) }
+    }
+
     private var title: String {
         if !account.name.isEmpty { return account.name }
         if !account.uid.isEmpty { return account.uid }
@@ -156,7 +161,7 @@ struct AccountRow: View {
             if let message = store.messages[account.id], !message.isEmpty {
                 Text(message)
                     .font(.footnote)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(AccountRow.looksFailed(message) ? .red : .secondary)
             }
         }
         .padding(.vertical, 4)
