@@ -396,8 +396,10 @@
         // 用户 m16555 明确要求主页保持编号，不显示昵称/手机号 —— 手机号只出现在
         // 「配置 → 多账号管理」里（那里是管理场景，需要一眼认出是哪个号；
         // 主页是每天签到的场景，编号最短、扫视成本最低）。
-        const chip = multi
-          ? `<span class="svc-acct">账号 ${ai + 1}</span>`
+        // iOS 版：带上账号名（尾号/昵称/手机号），否则两个号看起来一模一样
+        const chipName = (a && a.label) ? String(a.label) : "";
+        const chip = (multi || chipName)
+          ? `<span class="svc-acct">${escapeHtml("账号 " + (ai + 1) + (chipName ? " · " + chipName : ""))}</span>`
           : "";
         // 单张卡用 provider 行本身，多张卡用账号行的数据（积分/状态各自独立）
         const v = a ? {

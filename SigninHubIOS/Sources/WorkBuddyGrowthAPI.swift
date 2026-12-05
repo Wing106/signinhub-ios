@@ -47,6 +47,47 @@ enum WorkBuddyGrowthAPI {
     // MARK: - 旅行
 
     /// 旅行状态。`idle` = 猫在家；其余值表示出行中或礼物待领。
+    /// 从旅行状态里尽量解析「什么时候回来」。
+    /// 上游只保证有 state，时间字段各家命名不一，能捞到就显示，捞不到就说"旅行中"。
+    static func travelHint(from detail: [String: Any], state: String) -> String {
+        let st = state.lowercased()
+        if state.isEmpty { return "读取失败" }
+        if st == "idle" { return "猫在家；出发要去官方客户端" }
+
+        for key in ["remain_seconds", "remaining_seconds", "left_seconds", "seconds_left", "countdown"] {
+            let n = JSONHelp.int(detail[key], -1)
+            if n > 0 {
+                if n >= 3600 { return "约 \(n / 3600) 小时 \((n % 3600) / 60) 分后回来" }
+                return "约 \(n / 60) 分钟后回来"
+            }
+        }
+
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(identifier: "Asia/Shanghai")
+
+        for key in ["end_time", "ends_at", "endTime", "finish_time", "finish_at",
+                    "return_at", "return_time", "done_at", "gift_at"] {
+            guard let raw = detail[key] else { continue }
+            var date: Date?
+            if let sec = raw as? NSNumber {
+                let v = sec.doubleValue
+                date = Date(timeIntervalSince1970: v > 1_000_000_000_000 ? v / 1000 : v)
+            } else if let text = raw as? String {
+                for pattern in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm"] {
+                    fmt.dateFormat = pattern
+                    if let d = fmt.date(from: text) { date = d; break }
+                    if let d = ISO8601DateFormatter().date(from: text) { date = d; break }
+                }
+            }
+            if let d = date, d > Date() {
+                fmt.dateFormat = "MM-dd HH:mm"
+                return "预计 \(fmt.string(from: d)) 回来"
+            }
+        }
+        return "旅行中"
+    }
+
     static func travelStatus(_ a: Account) async -> (state: String, detail: [String: Any]) {
         let (code, obj) = await call(a, path: growth + "/buddy/travel/status")
         guard code == 200 else { return ("", ["err": "HTTP \(code)"]) }

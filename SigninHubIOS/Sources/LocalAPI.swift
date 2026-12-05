@@ -658,7 +658,7 @@ enum LocalAPI {
             "reward": 0,
             "can_claim": travelReady,
             "not_auto": false,
-            "hint": travelIdle ? "猫在家，出发要去官方客户端" : "回来啦，可以领礼物",
+            "hint": WorkBuddyGrowthAPI.travelHint(from: travel.detail, state: travel.state),
         ])
 
         return [
@@ -677,6 +677,14 @@ enum LocalAPI {
             return ["ok": false, "error": "还没登录 WorkBuddy"]
         }
         var parts: [String] = []
+        var done = 0
+        var total = 0
+
+        func step(_ ok: Bool, _ text: String) {
+            total += 1
+            if ok { done += 1 }
+            if !text.isEmpty { parts.append(text) }
+        }
 
         func doMakeup() async {
             // 一次只补一天（对齐上游 MAKEUP_MAX_PER_RUN = 1），避免一口气把卡刷光
@@ -684,14 +692,14 @@ enum LocalAPI {
                   info.cards > 0,
                   let first = info.gaps.first else { return }
             let r = await WorkBuddyGrowthAPI.useMakeup(account, date: first)
-            parts.append(r.msg)
+            step(r.ok, r.msg)
         }
 
         func doRedeem() async {
             guard let info = await WorkBuddyGrowthAPI.streakInfo(account) else { return }
             for tier in tiers where info.days >= tier.need && info.tierStatus[tier.key] != "claimed" {
                 let r = await WorkBuddyGrowthAPI.redeem(account, tier: tier.key)
-                parts.append(r.ok ? "连登 \(tier.need) 天兑换成功" : r.msg)
+                step(r.ok, r.ok ? "连登 \(tier.need) 天兑换成功" : r.msg)
             }
         }
 
@@ -699,13 +707,13 @@ enum LocalAPI {
         case "/api/growth/claim":
             // 领取奖励：任务 + 连登兑换 + 旅行礼物
             let t = await WorkBuddyGrowthAPI.claimAllTasks(account)
-            if t.claimed > 0 { parts.append(t.detail) }
+            step(t.claimed > 0, t.detail)
             await doRedeem()
             await doMakeup()
             let travel = await WorkBuddyGrowthAPI.travelStatus(account)
             if !travel.state.isEmpty, travel.state.lowercased() != "idle" {
                 let r = await WorkBuddyGrowthAPI.claimTravel(account)
-                parts.append(r.msg)
+                step(r.ok, r.msg)
             }
 
         case "/api/growth/daily/run", "/api/growth/room":
@@ -717,7 +725,7 @@ enum LocalAPI {
             var chances = await WorkBuddyGrowthAPI.lotteryChances(account)
             while chances > 0 && drew < 10 {
                 let r = await WorkBuddyGrowthAPI.lotteryDraw(account)
-                parts.append(r.msg)
+                step(r.ok, r.msg)
                 if !r.ok { break }
                 drew += 1
                 chances = await WorkBuddyGrowthAPI.lotteryChances(account)
@@ -727,20 +735,24 @@ enum LocalAPI {
             let travel = await WorkBuddyGrowthAPI.travelStatus(account)
             if travel.state.lowercased() == "idle", quota.affordable > 0 {
                 let r = await WorkBuddyGrowthAPI.openBox(account, count: min(quota.affordable, 5))
-                parts.append(r.msg)
+                step(r.ok, r.msg)
             } else if !travel.state.isEmpty, travel.state.lowercased() != "idle" {
                 let r = await WorkBuddyGrowthAPI.claimTravel(account)
-                parts.append(r.msg)
+                step(r.ok, r.msg)
             }
 
             let t = await WorkBuddyGrowthAPI.claimAllTasks(account)
-            if t.claimed > 0 { parts.append(t.detail) }
+            step(t.claimed > 0, t.detail)
 
         default:
             return ["ok": false, "error": "未知操作"]
         }
 
-        return ["ok": !parts.isEmpty,
-                "message": parts.isEmpty ? "今天没有可执行的项目" : parts.joined(separator: "；")]
+        return [
+            "ok": true,
+            "done": done,
+            "total": total,
+            "message": parts.isEmpty ? "今天没有可执行的项目" : parts.joined(separator: "；"),
+        ]
     }
 }
