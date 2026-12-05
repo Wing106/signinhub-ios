@@ -165,7 +165,7 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             failed = true
             return
         }
-        guard let url = URL(string: "shb://local/index.html") else {
+        guard let url = URL(string: "shb://local/index-lite.html") else {
             failed = true
             return
         }
@@ -182,7 +182,7 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     func reloadWeb() {
         // 直接重新发起一次导航（不是 reload()）：自定义 scheme 下 reload 会复用旧文档，
         // 页面里的 state 与 DOM 都不重建，表现就是「明明存了账号，界面还是旧的」。
-        if let url = URL(string: "shb://local/index.html") {
+        if let url = URL(string: "shb://local/index-lite.html") {
             webView.load(URLRequest(url: url))
         } else {
             webView.reload()

@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>签到</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#161a22; --line:#242a35; --tx:#e8edf7; --sub:#8b97ab;
+    --ok:#37d67a; --warn:#ffb74d; --bad:#ff5f6d; --brand:#4c8dff;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--tx);
+       font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+       padding:calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 90px)}
+  h1{font-size:19px;margin:0 0 2px}
+  .sub{color:var(--sub);font-size:12px}
+  .row{display:flex;align-items:center;gap:8px}
+  .grow{flex:1;min-width:0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+        padding:14px;margin-top:12px}
+  .card h2{font-size:15px;margin:0}
+  .badge{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--sub)}
+  .badge.ok{color:var(--ok);border-color:rgba(55,214,122,.4)}
+  .badge.bad{color:var(--warn);border-color:rgba(255,183,77,.4)}
+  .muted{color:var(--sub);font-size:12px}
+  .msg{margin-top:6px;font-size:12px;color:var(--sub);word-break:break-all}
+  button{font:inherit;border:0;border-radius:10px;padding:8px 14px;color:#fff;
+         background:var(--brand);font-weight:600}
+  button.ghost{background:transparent;border:1px solid var(--line);color:var(--tx);font-weight:500}
+  button:disabled{opacity:.45}
+  .btn-row{display:flex;gap:8px;margin-top:12px}
+  .btn-row button{flex:1}
+  .task{display:flex;gap:8px;padding:6px 0;border-top:1px solid var(--line);font-size:13px}
+  .task:first-of-type{border-top:0}
+  .task .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tag{font-size:11px;padding:1px 6px;border-radius:6px}
+  .tag.done{color:var(--sub);background:rgba(139,151,171,.15)}
+  .tag.claim{color:var(--ok);background:rgba(55,214,122,.15)}
+  .tag.todo{color:var(--warn);background:rgba(255,183,77,.12)}
+  .acct{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
+  .acct:first-of-type{border-top:0}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--sub);flex:none}
+  .dot.ok{background:var(--ok)}
+  .empty{color:var(--sub);font-size:13px;padding:6px 0}
+</style>
+</head>
+<body>
+
+<div class="row">
+  <div class="grow">
+    <h1>签到</h1>
+    <div class="sub" id="dayLabel">加载中…</div>
+  </div>
+  <button class="ghost" id="refresh">刷新</button>
+</div>
+
+<div id="platforms"></div>
+
+<div class="btn-row">
+  <button id="checkinAll">一键签到</button>
+</div>
+
+<div class="card">
+  <div class="row"><h2 class="grow">账号</h2><span class="badge" id="acctCount">0</span></div>
+  <div id="accounts"></div>
+  <div class="btn-row"><button class="ghost" id="addAccount">＋ 登录新账号</button></div>
+</div>
+
+<div class="card">
+  <div class="row">
+    <h2 class="grow">成长中心</h2>
+    <span class="badge" id="growthState">未查询</span>
+  </div>
+  <div id="growth"></div>
+  <div class="btn-row">
+    <button class="ghost" id="growthRun">一键做完</button>
+    <button id="growthClaim">领取奖励</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="muted" id="verLine"></div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+
+  function api(path, opts) {
+    return fetch(path, opts || {}).then(function (r) { return r.json(); });
+  }
+
+  function fmt(n) {
+    if (n === null || n === undefined || n === "" || isNaN(Number(n))) { return "—"; }
+    var v = Number(n);
+    return (v === Math.round(v)) ? String(Math.round(v)) : v.toFixed(2);
+  }
+
+  var LABEL = { workbuddy: "WorkBuddy", huawei: "华为码道", qianfan: "百度千帆" };
+  var ORDER = ["workbuddy", "huawei", "qianfan"];
+
+  function paintStatus(st) {
+    $("dayLabel").textContent = "今日 " + (st.day || "");
+    var ps = (st.providers || []).filter(function (p) { return ORDER.indexOf(p.key) >= 0; });
+    var box = $("platforms");
+    box.innerHTML = "";
+    ps.forEach(function (p) {
+      var accts = Array.isArray(p.accounts) ? p.accounts : [];
+      var ready = !!p.ready;
+      var total = (accts[0] && accts[0].total_points != null) ? accts[0].total_points : null;
+      var st2 = (accts[0] && accts[0].status) || p.status || "idle";
+      var msg = (accts[0] && accts[0].message) || p.message || "";
+
+      var el = document.createElement("div");
+      el.className = "card";
+      el.innerHTML =
+        '<div class="row">' +
+          '<h2 class="grow">' + (LABEL[p.key] || p.key) + '</h2>' +
+          '<span class="badge ' + (ready ? "ok" : "bad") + '">' + (ready ? "就绪" : "未登录") + '</span>' +
+        '</div>' +
+        '<div class="row" style="margin-top:8px">' +
+          '<span class="muted grow">余额 ' + fmt(total) + '</span>' +
+          '<span class="muted">' + statusText(st2) + '</span>' +
+        '</div>' +
+        (msg ? '<div class="msg">' + esc(msg) + '</div>' : '') +
+        '<div class="btn-row">' +
+          '<button data-login="' + p.key + '" class="ghost">' + (ready ? "追加账号" : "登录") + '</button>' +
+          '<button data-checkin="' + p.key + '" ' + (ready ? "" : "disabled") + '>签到</button>' +
+        '</div>';
+      box.appendChild(el);
+    });
+
+    box.querySelectorAll("[data-login]").forEach(function (b) {
+      b.addEventListener("click", function () { openLogin(b.getAttribute("data-login")); });
+    });
+    box.querySelectorAll("[data-checkin]").forEach(function (b) {
+      b.addEventListener("click", function () { checkin(b.getAttribute("data-checkin"), b); });
+    });
+  }
+
+  function statusText(s) {
+    if (s === "success") { return "今日已签"; }
+    if (s === "already") { return "今日已签"; }
+    if (s === "fail") { return "失败"; }
+    return "未签到";
+  }
+
+  function esc(t) {
+    return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function paintAccounts(d) {
+    var list = (d && d.list) || [];
+    $("acctCount").textContent = list.length + " 个";
+    var box = $("accounts");
+    if (!list.length) {
+      box.innerHTML = '<div class="empty">还没有账号，点下面「登录新账号」。</div>';
+      return;
+    }
+    box.innerHTML = list.map(function (a) {
+      return '<div class="acct">' +
+        '<span class="dot ok"></span>' +
+        '<span class="grow">' + esc(a.name || a.uid || "账号") + '</span>' +
+        '<span class="muted">' + esc(a.uid || "") + '</span>' +
+      '</div>';
+    }).join("");
+  }
+
+  function paintGrowth(g) {
+    var box = $("growth");
+    if (!g || g.ok === false) {
+      $("growthState").textContent = "未登录";
+      box.innerHTML = '<div class="empty">' + esc((g && g.error) || "登录 WorkBuddy 后可用") + '</div>';
+      return;
+    }
+    $("growthState").textContent = (g.completed || 0) + "/" + (g.total || 0) + " 可做";
+    var rows = g.tasks || [];
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty">没有可做的项目</div>';
+      return;
+    }
+    box.innerHTML = rows.map(function (t) {
+      var cls = t.status === "completed" ? "claim" : (t.status === "claimed" ? "done" : "todo");
+      var tag = t.status === "completed" ? "可领" : (t.status === "claimed" ? "已完成" : "待做");
+      var prog = (t.target > 0) ? " " + t.current + "/" + t.target : "";
+      return '<div class="task">' +
+        '<span class="t">' + esc(t.title || t.code) + prog + '</span>' +
+        '<span class="tag ' + cls + '">' + tag + '</span>' +
+      '</div>';
+    }).join("");
+  }
+
+  function openLogin(key) {
+    if (window.SignHubApi && window.SignHubApi.openLogin) {
+      try { window.SignHubApi.openLogin(key); return; } catch (e) {}
+    }
+    alert("无法唤起登录页");
+  }
+
+  function checkin(key, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = "签到中…"; }
+    api("/api/checkin/" + key, { method: "POST" })
+      .then(function () { return loadAll(); })
+      .catch(function () {})
+      .then(function () { if (btn) { btn.disabled = false; btn.textContent = "签到"; } });
+  }
+
+  function loadAll() {
+    return Promise.all([
+      api("/api/status").catch(function () { return null; }),
+      api("/api/wb_accounts").catch(function () { return null; }),
+      api("/api/growth").catch(function () { return null; }),
+      api("/api/ping").catch(function () { return null; })
+    ]).then(function (r) {
+      if (r[0]) { paintStatus(r[0]); }
+      paintAccounts(r[1]);
+      paintGrowth(r[2]);
+      if (r[3]) {
+        $("verLine").textContent = "iOS 版 " + (r[3].appVersion || "?") + " · 本地接口 " +
+          ((r[0] && r[0].providers ? r[0].providers.length : 0)) + " 个平台";
+      }
+    });
+  }
+
+  $("refresh").addEventListener("click", function () { loadAll(); });
+  $("addAccount").addEventListener("click", function () { openLogin("workbuddy"); });
+  $("checkinAll").addEventListener("click", function () {
+    var b = $("checkinAll");
+    b.disabled = true; b.textContent = "签到中…";
+    api("/api/checkin/all", { method: "POST" })
+      .then(function () { return loadAll(); })
+      .catch(function () {})
+      .then(function () { b.disabled = false; b.textContent = "一键签到"; });
+  });
+  $("growthRun").addEventListener("click", function () {
+    var b = $("growthRun");
+    b.disabled = true; b.textContent = "执行中…";
+    api("/api/growth/daily/run", { method: "POST" })
+      .then(function (r) { if (r && r.message) { alert(r.message); } return loadAll(); })
+      .catch(function () {})
+      .then(function () { b.disabled = false; b.textContent = "一键做完"; });
+  });
+  $("growthClaim").addEventListener("click", function () {
+    var b = $("growthClaim");
+    b.disabled = true; b.textContent = "领取中…";
+    api("/api/growth/claim", { method: "POST" })
+      .then(function (r) { if (r && r.message) { alert(r.message); } return loadAll(); })
+      .catch(function () {})
+      .then(function () { b.disabled = false; b.textContent = "领取奖励"; });
+  });
+
+  document.addEventListener("DOMContentLoaded", function () { loadAll(); });
+  setTimeout(loadAll, 600);
+})();
+</script>
+</body>
+</html>
