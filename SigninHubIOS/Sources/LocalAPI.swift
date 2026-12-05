@@ -63,6 +63,15 @@ enum LocalAPI {
             let k = String(x.dropFirst("/api/test/".count))
             return json(await checkinOnePayload(platformKey: k))
 
+        case ("GET", "/api/accounts"):
+            return json(accountsPayload())
+
+        case ("POST", "/api/accounts/checkin"):
+            return json(await accountAction(body: body, delete: false))
+
+        case ("POST", "/api/accounts/delete"):
+            return json(await accountAction(body: body, delete: true))
+
         case ("POST", "/api/refresh_totals"):
             return json(await refreshTotalsPayload())
 
@@ -338,6 +347,43 @@ enum LocalAPI {
                     "message": r.message, "points": r.gained, "time": f.string(from: r.date)]
         }
         return ["ok": true, "logs": Array(rows)]
+    }
+
+    // MARK: - 账号管理（设置页面板用）
+
+    static func accountsPayload() -> [String: Any] {
+        let rows: [[String: Any]] = AppStore.shared.accounts.map { a in
+            let rec = todayRecord(a.id)
+            return [
+                "id": a.id,
+                "platform": a.platform.title,
+                "platform_key": key(a.platform),
+                "name": displayName(a),
+                "ready": PlatformAPI.hasCredential(a),
+                "status": rec?.status ?? "idle",
+                "message": rec?.message ?? "",
+                "balance": AppStore.shared.balances[a.id] ?? NSNull(),
+            ]
+        }
+        return ["ok": true, "list": rows]
+    }
+
+    static func accountAction(body: String, delete: Bool) async -> [String: Any] {
+        guard let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = obj["id"] as? String, !id.isEmpty else {
+            return ["ok": false, "error": "缺少账号 id"]
+        }
+        guard let account = AppStore.shared.accounts.first(where: { $0.id == id }) else {
+            return ["ok": false, "error": "账号不存在"]
+        }
+        if delete {
+            await MainActor.run { AppStore.shared.remove(id: id) }
+            return ["ok": true, "message": "已删除"]
+        }
+        await AppStore.shared.checkin(account)
+        let rec = todayRecord(account.id)
+        return ["ok": true, "status": rec?.status ?? "idle", "message": rec?.message ?? ""]
     }
 
     /// 下拉刷新余额：网页会 POST 这个（默认 90 秒超时），之前没实现导致「刷新失败」。

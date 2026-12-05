@@ -118,6 +118,9 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         content.addUserScript(WKUserScript(source: "window.__SHB_VERSION = '\(AppVersion.current)';\n" + WebShell.fetchShim,
                                            injectionTime: .atDocumentStart,
                                            forMainFrameOnly: false))
+        content.addUserScript(WKUserScript(source: WebShell.accountPanelScript,
+                                           injectionTime: .atDocumentEnd,
+                                           forMainFrameOnly: true))
         config.userContentController = content
 
         // 必须在创建 WKWebView 之前注册 scheme handler；
@@ -236,6 +239,104 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         NSLog("[shb] 预加载失败: \(error.localizedDescription)")
         failed = true
     }
+
+
+    /// 在「设置 → 使用说明」上方插入「账号管理」面板（复用现有 .panel 样式）
+    private static let accountPanelScript = """
+    (function () {
+      if (window.__shbAcctPanel) { return; }
+      window.__shbAcctPanel = true;
+      var ARMED = {};
+
+      function api(path, opts) { return fetch(path, opts || {}).then(function (r) { return r.json(); }); }
+      function esc(t) {
+        return String(t == null ? "" : t).replace(/[&<>"']/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+      }
+
+      function mount() {
+        if (document.getElementById("acctPanel")) { render(); return; }
+        var host = document.getElementById("guideList");
+        if (!host) { setTimeout(mount, 700); return; }
+        var sec = host.closest("section");
+        if (!sec || !sec.parentNode) { setTimeout(mount, 700); return; }
+        var panel = document.createElement("section");
+        panel.className = "panel";
+        panel.id = "acctPanel";
+        panel.innerHTML =
+          '<div class="panel-head"><h2>账号管理</h2><span class="muted small" id="acctState"></span></div>' +
+          '<div id="acctList"></div>';
+        sec.parentNode.insertBefore(panel, sec);
+        render();
+      }
+
+      function render() {
+        var box = document.getElementById("acctList");
+        if (!box) { return; }
+        api("/api/accounts").then(function (d) {
+          var list = (d && d.list) || [];
+          var st = document.getElementById("acctState");
+          if (st) { st.textContent = list.length + " 个"; }
+          if (!list.length) { box.innerHTML = '<p class="muted small">还没有账号，点右下角 ＋ 登录。</p>'; return; }
+
+          box.innerHTML = list.map(function (a) {
+            var done = a.status === "success" || a.status === "already";
+            var fail = a.status === "fail";
+            var color = fail ? "#ff6b6b" : (done ? "#37d67a" : "#8b97ab");
+            var bal = (a.balance === null || a.balance === undefined) ? "—" : a.balance;
+            var line = fail ? "失败" : (done ? "今日已签" : "未签到");
+            return '<div class="row-btns" style="align-items:center;gap:10px;margin:12px 0">' +
+              '<div style="flex:1;min-width:0">' +
+                '<div style="font-size:14px">' + esc(a.name) +
+                  ' <span class="muted small">' + esc(a.platform) + '</span></div>' +
+                '<div class="muted small" style="color:' + color + '">' + line +
+                  ' · 积分 ' + esc(String(bal)) + '</div>' +
+              '</div>' +
+              '<button class="ghost-btn" data-ci="' + esc(a.id) + '">签到</button>' +
+              '<button class="ghost-btn" data-del="' + esc(a.id) + '">删除</button>' +
+            '</div>';
+          }).join("");
+
+          box.querySelectorAll("[data-ci]").forEach(function (b) {
+            b.onclick = function () {
+              b.disabled = true; b.textContent = "签到中…";
+              api("/api/accounts/checkin", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: b.getAttribute("data-ci") })
+              }).then(render).catch(function () { b.disabled = false; b.textContent = "签到"; });
+            };
+          });
+
+          box.querySelectorAll("[data-del]").forEach(function (b) {
+            b.onclick = function () {
+              var id = b.getAttribute("data-del");
+              if (!ARMED[id]) {
+                ARMED[id] = true; b.textContent = "再点一次";
+                setTimeout(function () { ARMED[id] = false; b.textContent = "删除"; }, 3000);
+                return;
+              }
+              api("/api/accounts/delete", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: id })
+              }).then(render);
+            };
+          });
+        }).catch(function () {
+          var st = document.getElementById("acctState");
+          if (st) { st.textContent = "读取失败"; }
+        });
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", function () { setTimeout(mount, 900); });
+      } else {
+        setTimeout(mount, 900);
+      }
+    })();
+    """
 
     private static let fetchShim = """
     (function () {

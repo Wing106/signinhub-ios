@@ -294,7 +294,7 @@
     $("#ringFg").style.strokeDashoffset = RING_C * (1 - pct);
     animateNum($("#ringNum"), ringShown, Math.round(pct * 100));
     ringShown = Math.round(pct * 100);
-    $("#ringCap").textContent = `${done} / ${total} 已签`;
+    $("#ringCap").textContent = total ? `${done} / ${total} 已签` : "还没有账号";
     $("#heroHint").textContent = pct >= 1
       ? "今日全部完成，太棒了 🎉"
       : (done > 0 ? "再签 " + (total - done) + " 个就满勤啦" : "连续签到可保持积分增长");
@@ -753,6 +753,9 @@
     let done = 0, total = 0;
     list.forEach((p) => {
       if (p.enabled === false) return;
+      // 未登录的平台不算进分母：否则「2 个号 + 2 个没配的平台」会显示 2/4，
+      // 看起来像登录了 4 个账号
+      if (p.ready !== true) return;
       const accts = (Array.isArray(p.accounts) && p.accounts.length) ? p.accounts : [p];
       total += accts.length;
       accts.forEach((a) => {
