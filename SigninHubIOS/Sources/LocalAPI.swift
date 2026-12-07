@@ -94,6 +94,9 @@ enum LocalAPI {
         case ("POST", "/api/reset_creds"):
             return json(["ok": true])
 
+        case ("POST", "/api/wb_accounts"):
+            return json(switchGrowthAccount(body: body))
+
         case ("GET", "/api/wb_accounts"):
             return json(wbAccountsPayload())
 
@@ -535,19 +538,26 @@ enum LocalAPI {
     }
 
     static func wbAccountsPayload() -> [String: Any] {
-        var rows: [[String: Any]] = []
-        var first = true
-        for a in AppStore.shared.accounts where a.platform == .workbuddy {
-            rows.append([
+        let all = AppStore.shared.accounts.filter { $0.platform == .workbuddy && PlatformAPI.hasCredential($0) }
+        // 成长中心/资产卡都用「当前选中」这个号；没选过就默认第一个
+        let current = growthAccountID(in: all)
+        let rows: [[String: Any]] = all.map { a in
+            [
                 "id": a.id,
                 "name": displayName(a),
                 "uid": a.uid,
                 "variant": a.global ? "ai" : "cn",
-                "current": first,
-            ])
-            first = false
+                "current": a.id == current,
+            ]
         }
         return ["ok": true, "list": rows]
+    }
+
+    /// 当前选中的 WorkBuddy 账号 id（没选过则第一个）
+    static func growthAccountID(in list: [Account]) -> String {
+        let chosen = selectedGrowthAccountID
+        if !chosen.isEmpty, list.contains(where: { $0.id == chosen }) { return chosen }
+        return list.first?.id ?? ""
     }
 
     static var assetsCache: [String: (at: Date, payload: [String: Any])] = [:]
@@ -555,7 +565,8 @@ enum LocalAPI {
     /// 资产卡：余额 + 分组明细 + 到期提醒。
     static func assetsPayload(needRefresh: Bool) async -> [String: Any] {
         let accounts = AppStore.shared.accounts.filter { $0.platform == .workbuddy }
-        guard let main = accounts.first else {
+        let selected = growthAccountID(in: accounts)
+        guard let main = accounts.first(where: { $0.id == selected }) ?? accounts.first else {
             return ["ok": false, "error": "还没有 WorkBuddy 账号"]
         }
 

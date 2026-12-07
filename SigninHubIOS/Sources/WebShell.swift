@@ -293,10 +293,6 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                 '<div class="muted small" style="color:' + color + '">' + line +
                   ' · 积分 ' + esc(String(bal)) + '</div>' +
               '</div>' +
-              (a.platform_key === "workbuddy"
-                 ? '<button class="ghost-btn" data-growth="' + esc(a.id) + '">' +
-                   (a.growth ? "成长中" : "用于成长") + '</button>'
-                 : '') +
               '<button class="ghost-btn" data-ci="' + esc(a.id) + '">签到</button>' +
               '<button class="ghost-btn" data-del="' + esc(a.id) + '">删除</button>' +
             '</div>';
@@ -310,17 +306,6 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ id: b.getAttribute("data-ci") })
               }).then(render).catch(function () { b.disabled = false; b.textContent = "签到"; });
-            };
-          });
-
-          box.querySelectorAll("[data-growth]").forEach(function (b) {
-            b.onclick = function () {
-              b.disabled = true;
-              api("/api/growth/account", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ id: b.getAttribute("data-growth") })
-              }).then(function () { render(); });
             };
           });
 
