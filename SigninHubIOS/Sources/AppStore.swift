@@ -163,6 +163,20 @@ final class AppStore: ObservableObject, @unchecked Sendable {
             outcome = await PlatformAPI.checkin(acc)
         }
 
+        // 华为会话 30~60 分钟就失效：失败且判定为登录态问题时，静默重登一次再试
+        if acc.platform == .huawei,
+           outcome.status == "fail",
+           (outcome.message.contains("登录态") || outcome.message.contains("会话")
+            || outcome.message.contains("HTTP 401") || outcome.message.contains("HTTP 403")),
+           let renewed = await HuaweiRenew.renew(cookie: acc.cookie), !renewed.isEmpty {
+            acc.cookie = renewed
+            await MainActor.run { self.update(acc) }
+            outcome = await PlatformAPI.checkin(acc)
+            if outcome.status != "fail" {
+                outcome.message += "（已自动续期会话）"
+            }
+        }
+
         let displayName = account.displayTitle
 
         await MainActor.run {

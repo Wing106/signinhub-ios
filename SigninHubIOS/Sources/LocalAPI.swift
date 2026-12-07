@@ -63,6 +63,9 @@ enum LocalAPI {
             let k = String(x.dropFirst("/api/test/".count))
             return json(await checkinOnePayload(platformKey: k))
 
+        case ("POST", "/api/growth/account"):
+            return json(switchGrowthAccount(body: body))
+
         case ("GET", "/api/accounts"):
             return json(accountsPayload())
 
@@ -351,6 +354,21 @@ enum LocalAPI {
 
     // MARK: - 账号管理（设置页面板用）
 
+    /// 切换成长中心使用的账号
+    static func switchGrowthAccount(body: String) -> [String: Any] {
+        guard let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = obj["id"] as? String else {
+            return ["ok": false, "error": "缺少账号 id"]
+        }
+        guard let account = AppStore.shared.accounts.first(where: { $0.id == id }),
+              account.platform == .workbuddy else {
+            return ["ok": false, "error": "该账号不能用于成长中心"]
+        }
+        selectedGrowthAccountID = id
+        return ["ok": true, "message": "成长中心已切换到「\(account.displayTitle)」"]
+    }
+
     static func accountsPayload() -> [String: Any] {
         let rows: [[String: Any]] = AppStore.shared.accounts.map { a in
             let rec = todayRecord(a.id)
@@ -363,6 +381,7 @@ enum LocalAPI {
                 "status": rec?.status ?? "idle",
                 "message": rec?.message ?? "",
                 "balance": AppStore.shared.balances[a.id] ?? NSNull(),
+                "growth": a.id == selectedGrowthAccountID,
             ]
         }
         return ["ok": true, "list": rows]
@@ -577,8 +596,19 @@ enum LocalAPI {
 
     // MARK: - 成长中心
 
+    private static let growthAccountKey = "growth.account.id"
+
+    /// 成长中心用哪个 WorkBuddy 账号（用户手动选的，默认第一个已登录的）
+    static var selectedGrowthAccountID: String {
+        get { UserDefaults.standard.string(forKey: growthAccountKey) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: growthAccountKey) }
+    }
+
     static func growthAccount() -> Account? {
-        AppStore.shared.accounts.first { $0.platform == .workbuddy && PlatformAPI.hasCredential($0) }
+        let list = AppStore.shared.accounts.filter { $0.platform == .workbuddy && PlatformAPI.hasCredential($0) }
+        // 优先用户手动选的那个（账号管理面板里「用于成长」），否则取第一个
+        if let chosen = list.first(where: { $0.id == selectedGrowthAccountID }) { return chosen }
+        return list.first
     }
 
     struct Tier {
