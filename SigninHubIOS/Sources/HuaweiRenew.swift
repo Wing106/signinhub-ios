@@ -38,7 +38,6 @@ enum HuaweiRenew {
         let config = WKWebViewConfiguration()
         // 必须是持久化 store：auth 域的长期凭据要靠它才能带上
         config.websiteDataStore = .default()
-        config.websiteDataStore.httpCookieStore.setCookiePolicy(.allow)
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isHidden = true
