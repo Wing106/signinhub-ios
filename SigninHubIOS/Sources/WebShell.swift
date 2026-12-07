@@ -197,6 +197,21 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         }
     }
 
+    /// 网页里的 alert()：不实现的话在 WKWebView 里是静默丢弃，
+    /// 用户看不到任何提示（成长中心/诊断都吃过这个亏）。
+    func webView(_ webView: WKWebView,
+                 runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping () -> Void) {
+        let box = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        box.addAction(UIAlertAction(title: "好", style: .default) { _ in completionHandler() })
+        if let vc = webView.window?.rootViewController {
+            vc.present(box, animated: true)
+        } else {
+            completionHandler()
+        }
+    }
+
     // 网页里的 target="_blank"（捐赠页、协议页等）改为当前 WebView 打开
     func webView(_ webView: WKWebView,
                  createWebViewWith configuration: WKWebViewConfiguration,
@@ -293,6 +308,9 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                 '<div class="muted small" style="color:' + color + '">' + line +
                   ' · 积分 ' + esc(String(bal)) + '</div>' +
               '</div>' +
+              (a.platform_key === "huawei"
+                 ? '<button class="ghost-btn" data-diag="' + esc(a.id) + '">诊断</button>'
+                 : '') +
               '<button class="ghost-btn" data-ci="' + esc(a.id) + '">签到</button>' +
               '<button class="ghost-btn" data-del="' + esc(a.id) + '">删除</button>' +
             '</div>';
@@ -306,6 +324,30 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ id: b.getAttribute("data-ci") })
               }).then(render).catch(function () { b.disabled = false; b.textContent = "签到"; });
+            };
+          });
+
+          box.querySelectorAll("[data-diag]").forEach(function (b) {
+            b.onclick = function () {
+              b.disabled = true; b.textContent = "诊断中…";
+              api("/api/huawei/diagnose", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: b.getAttribute("data-diag") })
+              }).then(function (d) {
+                var pre = document.getElementById("hwDiag");
+                if (!pre) {
+                  pre = document.createElement("pre");
+                  pre.id = "hwDiag";
+                  pre.style.cssText = "white-space:pre-wrap;word-break:break-all;font-size:11px;" +
+                    "background:#0b0e14;border:1px solid #242a35;border-radius:8px;padding:8px;margin-top:8px;color:#9fb3c8";
+                  box.parentNode.appendChild(pre);
+                }
+                pre.textContent = JSON.stringify(d, null, 1);
+              }).catch(function (e) {
+                var pre = document.getElementById("hwDiag");
+                if (pre) { pre.textContent = "诊断失败：" + e.message; }
+              }).then(function () { b.disabled = false; b.textContent = "诊断"; });
             };
           });
 

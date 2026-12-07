@@ -63,6 +63,9 @@ enum LocalAPI {
             let k = String(x.dropFirst("/api/test/".count))
             return json(await checkinOnePayload(platformKey: k))
 
+        case ("POST", "/api/huawei/diagnose"):
+            return json(await huaweiDiagnose(body: body))
+
         case ("POST", "/api/growth/account"):
             return json(switchGrowthAccount(body: body))
 
@@ -356,6 +359,20 @@ enum LocalAPI {
     }
 
     // MARK: - 账号管理（设置页面板用）
+
+    /// 华为诊断：返回真实接口结构（账号管理面板的「诊断」按钮用）
+    static func huaweiDiagnose(body: String) async -> [String: Any] {
+        guard let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = obj["id"] as? String,
+              let account = AppStore.shared.accounts.first(where: { $0.id == id }) else {
+            return ["ok": false, "error": "缺少账号 id"]
+        }
+        var out = await HuaweiAPI.diagnose(account.cookie)
+        out["ok"] = true
+        out["account"] = account.displayTitle
+        return out
+    }
 
     /// 切换成长中心使用的账号
     static func switchGrowthAccount(body: String) -> [String: Any] {

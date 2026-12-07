@@ -267,6 +267,41 @@ enum HuaweiAPI {
         }
     }
 
+    /// 诊断：把华为的真实返回摊开，便于一次定位问题（账号管理面板里的「诊断」按钮用它）
+    static func diagnose(_ cookie: String) async -> [String: Any] {
+        var out: [String: Any] = [
+            "hasSession": hasSession(cookie),
+            "hasCftk": !cftk(cookie).isEmpty,
+            "hasAgency": cookie.contains("agencyID="),
+            "cookieLen": cookie.count,
+        ]
+
+        let probe = await api(deliveryPath, cookie: cookie)
+        out["jsonOk"] = probe.doc != nil
+        out["probeErr"] = probe.err
+        out["authFailed"] = probe.authFailed
+        if let doc = probe.doc {
+            out["code"] = JSONHelp.str(doc["code"])
+            out["msg"] = JSONHelp.str(doc["message"], JSONHelp.str(doc["msg"]))
+        }
+
+        let d = await deliveryAll(cookie)
+        out["pickErr"] = d.err
+        out["items"] = d.all.map { item in
+            [
+                "id": JSONHelp.int(item["campaignId"], -1),
+                "type": JSONHelp.str(item["type"]),
+                "status": JSONHelp.str(item["status"]),
+                "taskMode": JSONHelp.str(item["taskMode"]),
+                "taskStatus": JSONHelp.str(item["taskStatus"]),
+                "claimable": JSONHelp.str(item["claimable"]),
+                "amount": JSONHelp.dbl(item["benefitAmount"]) ?? 0,
+            ] as [String: Any]
+        }
+        out["picked"] = d.camp.map { JSONHelp.int($0["campaignId"], -1) } ?? -1
+        return out
+    }
+
     static func deliveryAll(_ cookie: String) async -> Delivery {
         if !hasSession(cookie) {
             return Delivery(camp: nil, all: [], err: "缺少华为会话 Cookie（含 devclouddevuibjJ_SESSION_ID）", authFailed: true)
