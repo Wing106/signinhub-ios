@@ -22,7 +22,7 @@ enum PlatformAPI {
         case .huawei:
             return await HuaweiAPI.heldCredits(account.cookie)
         case .dumate:
-            return -1
+            return await DumateAPI.balance(account)
         }
     }
 

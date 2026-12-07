@@ -61,7 +61,7 @@ enum LocalAPI {
 
         case ("POST", let x) where x.hasPrefix("/api/test/"):
             let k = String(x.dropFirst("/api/test/".count))
-            return json(await checkinOnePayload(platformKey: k))
+            return json(await testPayload(platformKey: k))
 
         case ("POST", "/api/huawei/diagnose"):
             return json(await huaweiDiagnose(body: body))
@@ -284,6 +284,29 @@ enum LocalAPI {
         }
         return ["ok": true, "trigger": "local", "skipped": false, "done": true,
                 "message": "已完成", "results": resultsPayload(), "summary": summaryText()]
+    }
+
+    /// 「测试签到」按钮用的接口：网页要 status / message / elapsed / detail 四个字段，
+    /// 缺任何一个都会渲染成「失败 · · 用时 undefined」。
+    static func testPayload(platformKey: String) async -> [String: Any] {
+        guard let account = AppStore.shared.accounts.first(where: {
+            key($0.platform) == platformKey && PlatformAPI.hasCredential($0)
+        }) else {
+            return ["ok": false, "status": "skip", "message": "该平台还没有可用账号", "elapsed": "0.0", "detail": ""]
+        }
+        let started = Date()
+        await AppStore.shared.checkin(account)
+        let elapsed = Date().timeIntervalSince(started)
+        let rec = todayRecord(account.id)
+        let status = rec?.status ?? "idle"
+        let held = AppStore.shared.balances[account.id]
+        return [
+            "ok": status != "fail",
+            "status": status,
+            "message": rec?.message ?? "",
+            "elapsed": String(format: "%.1f", elapsed),
+            "detail": held != nil ? "当前积分 \(JSONHelp.fmt(held!))" : "",
+        ]
     }
 
     static func checkinOnePayload(platformKey: String) async -> [String: Any] {

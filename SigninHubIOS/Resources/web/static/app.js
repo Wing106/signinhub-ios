@@ -58,7 +58,7 @@
     huawei: "华为码道",
     doubao: "豆包",
     zhipu: "智谱清言",
-    qianfan: "百度千帆",
+    qianfan: "百度搭子",
   };
   /* 真实 LOGO（从本机 App 资源提取，见 backend/web/static/logos/） */
   const LOGOS = {
@@ -3339,7 +3339,7 @@
      双击某张卡 → 只显示「同一 AGENT」的账号卡，一张卡一个账号。
      只有主账号时提示「你当前尚未配置多账号。」并退出宫格。
      ============================================================ */
-  const ASSET_LABEL = { workbuddy: "WorkBuddy", traesolo: "Trae Solo", qoder: "Qoder CN", minimax: "MiniMax Code", huawei: "华为码道", zhipu: "智谱清言", qianfan: "百度千帆" };
+  const ASSET_LABEL = { workbuddy: "WorkBuddy", traesolo: "Trae Solo", qoder: "Qoder CN", minimax: "MiniMax Code", huawei: "华为码道", zhipu: "智谱清言", qianfan: "百度搭子" };
   // BUGS-v2.63 P3-5：这里以前只有五家，智谱/千帆落到 `|| "wb"` 兜底 —— 多账号宫格会把
   // 它们的账号图标画成 WorkBuddy 的绿配色。配色类本身早就在 app.css 里
   // （`.asset-ico.zp` / `.asset-ico.qf`），只是这张表没登记，所以只需要补两行。

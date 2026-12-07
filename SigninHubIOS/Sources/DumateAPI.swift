@@ -122,6 +122,23 @@ enum DumateAPI {
 
     // MARK: - 签到
 
+    /// 只读余额：`GET /api/dumate/points/loginBonusInfo` 里的 totalPoints
+    static func balance(_ account: Account) async -> Double {
+        let cookie = account.cookie.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cookie.isEmpty { return -1 }
+        let (code, text) = await call(infoPath, cookie: cookie, method: "GET")
+        if code != 200 { return -1 }
+        guard let data = text.data(using: .utf8),
+              let raw = try? JSONSerialization.jsonObject(with: data),
+              let doc = raw as? [String: Any] else { return -1 }
+        let res = (doc["result"] as? [String: Any]) ?? doc
+        for key in ["totalPoints", "total", "points"] {
+            if let value = res[key] as? NSNumber { return value.doubleValue }
+            if let s = res[key] as? String, let d = Double(s) { return d }
+        }
+        return -1
+    }
+
     static func checkin(_ account: Account) async -> CheckinOutcome {
         var out = CheckinOutcome()
         let cookie = account.cookie.trimmingCharacters(in: .whitespacesAndNewlines)
