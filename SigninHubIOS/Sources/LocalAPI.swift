@@ -384,6 +384,11 @@ enum LocalAPI {
     // MARK: - 账号管理（设置页面板用）
 
     /// 华为诊断：返回真实接口结构（账号管理面板的「诊断」按钮用）
+    ///
+    /// 关键点：华为对**过期会话**返回的是 `HTTP 200 + 空 body`（不是 401/403），
+    /// 所以诊断只看一次请求永远得到「登录态不完整」，用户只能自己去重新抓 Cookie。
+    /// 这里在判定会话失效时先走一次静默重登（`HuaweiRenew`），成功就把新 Cookie
+    /// 存回账号并重新诊断，点一次「诊断」就能自愈。
     static func huaweiDiagnose(body: String) async -> [String: Any] {
         guard let data = body.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -394,6 +399,30 @@ enum LocalAPI {
         var out = await HuaweiAPI.diagnose(account.cookie)
         out["ok"] = true
         out["account"] = account.displayTitle
+
+        guard (out["authFailed"] as? Bool) == true else { return out }
+
+        // 会话失效：先静默重登一次
+        if let renewed = await HuaweiRenew.renew(cookie: account.cookie), !renewed.isEmpty {
+            var acc = account
+            acc.cookie = renewed
+            await MainActor.run { AppStore.shared.update(acc) }
+
+            var again = await HuaweiAPI.diagnose(renewed)
+            again["ok"] = true
+            again["account"] = account.displayTitle
+            again["renewed"] = true
+            if (again["authFailed"] as? Bool) == true {
+                again["renewNote"] = "已换到新会话，但接口仍返回空响应：请在 App 内点「网页登录」重新登录一次华为码道"
+            } else {
+                again["renewNote"] = "会话已自动续期，新 Cookie 已存回账号，现在可以点「签到」"
+            }
+            return again
+        }
+
+        out["renewed"] = false
+        out["renewNote"] = "静默续期失败：本机没有可用的 auth 域凭据"
+            + "（手动粘贴的 Cookie 续不回来），请在 App 内点「网页登录」重新登录一次华为码道"
         return out
     }
 

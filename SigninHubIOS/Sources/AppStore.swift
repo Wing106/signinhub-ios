@@ -167,13 +167,17 @@ final class AppStore: ObservableObject, @unchecked Sendable {
         if acc.platform == .huawei,
            outcome.status == "fail",
            (outcome.message.contains("登录态") || outcome.message.contains("会话")
-            || outcome.message.contains("HTTP 401") || outcome.message.contains("HTTP 403")),
-           let renewed = await HuaweiRenew.renew(cookie: acc.cookie), !renewed.isEmpty {
-            acc.cookie = renewed
-            await MainActor.run { self.update(acc) }
-            outcome = await PlatformAPI.checkin(acc)
-            if outcome.status != "fail" {
-                outcome.message += "（已自动续期会话）"
+            || outcome.message.contains("HTTP 401") || outcome.message.contains("HTTP 403")) {
+            if let renewed = await HuaweiRenew.renew(cookie: acc.cookie), !renewed.isEmpty {
+                acc.cookie = renewed
+                await MainActor.run { self.update(acc) }
+                outcome = await PlatformAPI.checkin(acc)
+                outcome.message += outcome.status == "fail"
+                    ? "（已自动续期会话但仍失败，建议在 App 内重新网页登录）"
+                    : "（已自动续期会话）"
+            } else if !outcome.message.contains("网页登录") {
+                // 续不上多半是手动粘贴的 Cookie：auth 域长期凭据不在本机，救不回来
+                outcome.message += "；静默续期未成功，请在 App 内重新网页登录一次"
             }
         }
 

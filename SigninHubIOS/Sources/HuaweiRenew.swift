@@ -41,8 +41,22 @@ enum HuaweiRenew {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isHidden = true
+        let host = attachToWindow(webView)
+        defer {
+            webView.stopLoading()
+            webView.loadHTMLString("", baseURL: nil)
+            host?.removeFromSuperview()
+        }
 
         // 1) 灌 cookie（domain 用 .huaweicloud.com，auth 与 devcloud 都能覆盖）
+        //
+        //    **已在 store 里的同名 cookie 一律不覆盖**：它们带着正确的 domain / path /
+        //    HttpOnly / SameSite，而这里只能造出 domain=.huaweicloud.com、path=/ 的扁平版本。
+        //    一旦覆盖，auth.huaweicloud.com 的回跳凭据就被写坏，静默重登反而从此失效。
+        //    store 是持久化的，auth 域凭据本来就在里面；只有手动粘贴 Cookie 的账号
+        //    （store 为空）才需要靠这一步补齐。
+        let existing = await allCookies(config.websiteDataStore)
+        var known = Set(existing.filter { $0.domain.hasSuffix("huaweicloud.com") }.map { $0.name })
         var cookies: [HTTPCookie] = []
         for pair in cookie.split(separator: ";") {
             let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
@@ -50,6 +64,7 @@ enum HuaweiRenew {
             let name = parts[0].trimmingCharacters(in: .whitespaces)
             let value = parts[1].trimmingCharacters(in: .whitespaces)
             if name.isEmpty { continue }
+            if known.contains(name) { continue }
             if let c = HTTPCookie(properties: [
                 .domain: ".huaweicloud.com",
                 .path: "/",
@@ -58,6 +73,7 @@ enum HuaweiRenew {
                 .secure: "TRUE",
             ]) {
                 cookies.append(c)
+                known.insert(name)
             }
         }
         for c in cookies {
@@ -89,15 +105,31 @@ enum HuaweiRenew {
             let newSession = sessionValue(joined)
             // 出现了新的会话标识（或旧值变了）才算续上
             if !newSession.isEmpty, newSession != oldSession {
-                webView.stopLoading()
-                webView.loadHTMLString("", baseURL: nil)
-                return joined
+                return joined   // 停载与摘除由上面的 defer 统一收尾
             }
         }
 
-        webView.stopLoading()
-        webView.loadHTMLString("", baseURL: nil)
         return nil
+    }
+
+    /// 把不可见的 webView 挂进窗口。
+    ///
+    /// WKWebView 不挂进任何 window 时，302 往返和页面里的跳转经常不推进
+    /// （`webView.url` 一直是初始值），静默重登会白等 20 秒。
+    /// 这里塞一个屏幕外 1×1 的透明容器，用完随父视图一起移除。
+    private static func attachToWindow(_ webView: WKWebView) -> UIView? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow })
+            ?? scenes.flatMap { $0.windows }.first
+        guard let window = window else { return nil }
+
+        let host = UIView(frame: CGRect(x: -2, y: -2, width: 1, height: 1))
+        host.alpha = 0.01              // 完全 0 的视图可能不参与渲染，留一点点
+        host.isUserInteractionEnabled = false
+        webView.frame = host.bounds
+        host.addSubview(webView)
+        window.addSubview(host)
+        return host
     }
 
     private static func allCookies(_ store: WKWebsiteDataStore) async -> [HTTPCookie] {

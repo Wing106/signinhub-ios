@@ -167,7 +167,11 @@ enum HuaweiAPI {
         }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty {
-            return (nil, "华为接口返回空响应（HTTP \(code)）：多半是登录态不完整", true)
+            // 华为对**过期会话**返回的就是 `200 + 空 body`（网关层挡掉，不给 401/403），
+            // 所以空响应几乎等同于会话失效，而不是"请求头不完整"。
+            // 文案保留「登录态」字样，AppStore 靠它判断要不要走静默重登。
+            return (nil, "华为登录态已失效（HTTP \(code) 空响应）：华为对过期会话返回 200 空体。"
+                        + "点「诊断」可自动续期，续不上请在 App 内重新网页登录一次", true)
         }
         guard t.hasPrefix("{") || t.hasPrefix("[") else {
             return (nil, "华为接口返回的不是 JSON（HTTP \(code)）：头组不完整或登录态失效", true)
