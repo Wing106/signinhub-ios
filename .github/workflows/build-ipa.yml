@@ -14,6 +14,12 @@ jobs:
       - name: 拉取代码
         uses: actions/checkout@v4
 
+      - name: 检查注入脚本语法
+        run: |
+          # Swift 多行字符串里的 \n 会被 Swift 先解码，可能把注入的 JS 弄成语法错误，
+          # 表现为 App 里只有 "Script error. 0:0" 且整块面板不渲染。
+          python3 Support/check_injected_js.py
+
       - name: 安装 XcodeGen
         run: brew install xcodegen
 

@@ -343,8 +343,10 @@ final class WebShell: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                     "background:#0b0e14;border:1px solid #242a35;border-radius:8px;padding:8px;margin-top:8px;color:#9fb3c8";
                   box.parentNode.appendChild(pre);
                 }
-                // 注意 \\n：这是 Swift 多行字符串，写 \n 会被 Swift 先解码成真实换行，
-                // 到 JS 里就成了字符串里的裸换行（未闭合），整段脚本会直接抛 SyntaxError。
+                // 注意：这是 Swift 多行字符串，JS 里要一个换行必须写「两个反斜杠 + n」。
+                // 只写一个反斜杠加 n，Swift 会先把它解码成真实换行，JS 侧就成了字符串里的
+                // 裸换行（未闭合）；写在注释里更狠——注释被截断，后半句变成代码，
+                // 整段脚本抛 SyntaxError，账号管理面板会跟着整个不出现。
                 pre.textContent = (d && d.renewNote ? "▶ " + d.renewNote + "\\n\\n" : "") +
                   JSON.stringify(d, null, 1);
                 // 续期成功显绿、失败显橙，省得用户去 JSON 里找 authFailed
