@@ -29,19 +29,39 @@ enum HuaweiRenew {
 
     private static let home = "https://devcloud.cn-north-4.huaweicloud.com/chat/home"
     private static let sessionNames = ["devclouddevuibjJ_SESSION_ID", "J_SESSION_ID"]
+    /// devcloud 域自己的会话 cookie 前缀。这些名字只在 devcloud 域出现，
+    /// 不会被 auth 域共用，所以以账号里保存的值为准覆盖，是安全的。
+    private static let devcloudOwnPrefix = "devcloud"
+
+    /// 最近一次 renew 的过程信息（诊断用）：卡在哪个 URL、有没有跳到 auth 域、session 换没换。
+    /// 只记长度与布尔，**不记 cookie 的值**。
+    static private(set) var lastTrace: [String: Any] = [:]
 
     /// 尝试用已有 Cookie 静默重登，成功返回**新的整串 Cookie**。
     static func renew(cookie: String) async -> String? {
-        guard !cookie.isEmpty else { return nil }
+        guard !cookie.isEmpty else {
+            lastTrace = ["reason": "cookie 为空"]
+            return nil
+        }
         let oldSession = sessionValue(cookie)
+        var trace: [String: Any] = [
+            "oldSessionLen": oldSession.count,
+            "attached": false,
+            "injected": 0,
+        ]
+        defer { lastTrace = trace }
 
+        let started = Date()
         let config = WKWebViewConfiguration()
         // 必须是持久化 store：auth 域的长期凭据要靠它才能带上
         config.websiteDataStore = .default()
 
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.isHidden = true
+        // 注意：不要设 webView.isHidden = true。隐藏的 WebView 里 JS 会被节流，
+        // SPA 检测到未登录后「跳 auth 域」那一步可能根本不执行。
+        // 不可见由外面的 1×1 屏幕外容器保证。
         let host = attachToWindow(webView)
+        trace["attached"] = host != nil
         defer {
             webView.stopLoading()
             webView.loadHTMLString("", baseURL: nil)
@@ -50,13 +70,16 @@ enum HuaweiRenew {
 
         // 1) 灌 cookie（domain 用 .huaweicloud.com，auth 与 devcloud 都能覆盖）
         //
-        //    **已在 store 里的同名 cookie 一律不覆盖**：它们带着正确的 domain / path /
-        //    HttpOnly / SameSite，而这里只能造出 domain=.huaweicloud.com、path=/ 的扁平版本。
-        //    一旦覆盖，auth.huaweicloud.com 的回跳凭据就被写坏，静默重登反而从此失效。
-        //    store 是持久化的，auth 域凭据本来就在里面；只有手动粘贴 Cookie 的账号
-        //    （store 为空）才需要靠这一步补齐。
+        //    auth/其它域的同名 cookie（不带 devcloud 前缀）**不覆盖**：它们带着正确的
+        //    domain / path / HttpOnly / SameSite，而这里只能造出 domain=.huaweicloud.com、
+        //    path=/ 的扁平版本。一旦覆盖，auth.huaweicloud.com 的回跳凭据就被写坏，
+        //    静默重登反而从此失效。store 是持久化的，auth 域凭据本来就在里面。
+        //
+        //    但 devcloud 域自己的凭据（devclouddevuibjJ_SESSION_ID / devclouddevuibtcftk…）
+        //    要**以账号里保存的为准**：用户可能重新抓过 Cookie 粘贴进来，store 里若还留着
+        //    旧值，拿旧值去续期只会一直失败。
         let existing = await allCookies(config.websiteDataStore)
-        var known = Set(existing.filter { $0.domain.hasSuffix("huaweicloud.com") }.map { $0.name })
+        let known = Set(existing.filter { $0.domain.hasSuffix("huaweicloud.com") }.map { $0.name })
         var cookies: [HTTPCookie] = []
         for pair in cookie.split(separator: ";") {
             let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
@@ -64,16 +87,17 @@ enum HuaweiRenew {
             let name = parts[0].trimmingCharacters(in: .whitespaces)
             let value = parts[1].trimmingCharacters(in: .whitespaces)
             if name.isEmpty { continue }
-            if known.contains(name) { continue }
+            let isDevcloudOwn = name.hasPrefix(devcloudOwnPrefix)
+            if !isDevcloudOwn && known.contains(name) { continue }
+            let domain = isDevcloudOwn ? "devcloud.cn-north-4.huaweicloud.com" : ".huaweicloud.com"
             if let c = HTTPCookie(properties: [
-                .domain: ".huaweicloud.com",
+                .domain: domain,
                 .path: "/",
                 .name: name,
                 .value: value,
                 .secure: "TRUE",
             ]) {
                 cookies.append(c)
-                known.insert(name)
             }
         }
         for c in cookies {
@@ -81,18 +105,26 @@ enum HuaweiRenew {
                 config.websiteDataStore.httpCookieStore.setCookie(c) { cont.resume() }
             }
         }
+        trace["injected"] = cookies.count
 
-        // 2) 打开首页，让它 302 往返
+        // 2) 打开首页，让它走 auth 域往返
         webView.load(URLRequest(url: URL(string: home)!))
 
         // 3) 轮询：URL 回到 devcloud 且出现新的 SESSION_ID
-        let deadline = Date().addingTimeInterval(20)
+        var authSeen = false
+        let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             try? await Task.sleep(nanoseconds: 700_000_000)
 
             let current = webView.url?.absoluteString ?? ""
+            trace["url"] = String(current.prefix(120))
+            trace["elapsed"] = Int(Date().timeIntervalSince(started))
             // 还停在 auth 域 = 还在换票，继续等
-            if current.contains("auth.huaweicloud.com") { continue }
+            if current.contains("auth.huaweicloud.com") {
+                authSeen = true
+                trace["authSeen"] = true
+                continue
+            }
             guard current.contains("devcloud") else { continue }
 
             let all = await allCookies(config.websiteDataStore)
@@ -103,12 +135,17 @@ enum HuaweiRenew {
             guard !joined.isEmpty else { continue }
 
             let newSession = sessionValue(joined)
+            trace["newSessionLen"] = newSession.count
             // 出现了新的会话标识（或旧值变了）才算续上
             if !newSession.isEmpty, newSession != oldSession {
+                trace["reason"] = "ok"
                 return joined   // 停载与摘除由上面的 defer 统一收尾
             }
         }
 
+        trace["reason"] = authSeen
+            ? "走到过 auth 域，但回来后的 session 与旧值相同（auth 域凭据多半也过期了）"
+            : "从未跳到 auth 域（WebView 没走完登录跳转，或 store 里的会话仍被当成有效）"
         return nil
     }
 

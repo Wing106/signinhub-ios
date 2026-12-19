@@ -412,6 +412,7 @@ enum LocalAPI {
             again["ok"] = true
             again["account"] = account.displayTitle
             again["renewed"] = true
+            again["renewTrace"] = await MainActor.run { () -> [String: Any] in HuaweiRenew.lastTrace }
             if (again["authFailed"] as? Bool) == true {
                 again["renewNote"] = "已换到新会话，但接口仍返回空响应：请在 App 内点「网页登录」重新登录一次华为码道"
             } else {
@@ -421,6 +422,7 @@ enum LocalAPI {
         }
 
         out["renewed"] = false
+        out["renewTrace"] = await MainActor.run { () -> [String: Any] in HuaweiRenew.lastTrace }
         out["renewNote"] = "静默续期失败：本机没有可用的 auth 域凭据"
             + "（手动粘贴的 Cookie 续不回来），请在 App 内点「网页登录」重新登录一次华为码道"
         return out
